@@ -1,0 +1,83 @@
+package com.xwq.intelligence.common;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 全局异常处理。
+ * <ul>
+ *   <li>BusinessException  → 业务错误（按业务码返回）</li>
+ *   <li>MethodArgumentNotValidException → 入参校验失败 → 400 + 字段错误</li>
+ *   <li>AuthenticationException → 401</li>
+ *   <li>AccessDeniedException → 403</li>
+ *   <li>其他 → 500，记录日志但不返回堆栈</li>
+ * </ul>
+ */
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(BusinessException.class)
+    public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
+        HttpStatus status = mapStatus(e.getCode());
+        return ResponseEntity.status(status).body(ApiResponse.error(e.getCode(), e.getMessage()));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiResponse<Map<String, String>>> handleValidation(MethodArgumentNotValidException e) {
+        Map<String, String> errors = new HashMap<>();
+        for (FieldError fe : e.getBindingResult().getFieldErrors()) {
+            errors.put(fe.getField(), fe.getDefaultMessage());
+        }
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .body(new ApiResponse<>(ErrorCode.BAD_REQUEST, "Validation failed", errors));
+    }
+
+    @ExceptionHandler({AuthenticationException.class, BadCredentialsException.class})
+    public ResponseEntity<ApiResponse<Void>> handleAuth(AuthenticationException e) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+            .body(ApiResponse.error(ErrorCode.UNAUTHORIZED, "Unauthorized"));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAccessDenied(AccessDeniedException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(ApiResponse.error(ErrorCode.FORBIDDEN, "Forbidden"));
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiResponse<Void>> handleAny(Exception e) {
+        log.error("Unhandled exception", e);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+            .body(ApiResponse.error(ErrorCode.INTERNAL, "Internal error"));
+    }
+
+    private static HttpStatus mapStatus(int code) {
+        if (code >= 1000) {
+            // 业务错误默认按 200 返回，业务码体现语义
+            return HttpStatus.OK;
+        }
+        return switch (code) {
+            case ErrorCode.BAD_REQUEST -> HttpStatus.BAD_REQUEST;
+            case ErrorCode.UNAUTHORIZED -> HttpStatus.UNAUTHORIZED;
+            case ErrorCode.FORBIDDEN -> HttpStatus.FORBIDDEN;
+            case ErrorCode.NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case ErrorCode.CONFLICT -> HttpStatus.CONFLICT;
+            case ErrorCode.LOCKED -> HttpStatus.LOCKED;
+            default -> HttpStatus.OK;
+        };
+    }
+}
