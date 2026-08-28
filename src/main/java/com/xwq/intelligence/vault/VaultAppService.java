@@ -7,9 +7,9 @@ import com.xwq.intelligence.vault.dto.VaultAppRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 @Service
 public class VaultAppService {
@@ -22,13 +22,19 @@ public class VaultAppService {
         this.itemRepository = itemRepository;
     }
 
+    /**
+     * 列出当前用户的所有 app,带每个 app 下的 item 数。
+     * <p>修正前:用 {@code itemRepository.findByUserIdOrderByCreatedAtDesc(userId)} 把全部
+     * item 拉到内存后 groupBy,数据量大时 O(N) 内存 + 一次大查询。改为单条聚合 SQL。</p>
+     */
     @Transactional(readOnly = true)
     public List<VaultAppDTO> list(Long userId) {
         List<VaultApp> apps = appRepository.findByUserIdOrderByNameAsc(userId);
         if (apps.isEmpty()) return List.of();
-        // 批量统计 item 数
-        Map<Long, Long> counts = itemRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
-            .collect(Collectors.groupingBy(VaultItem::getAppId, Collectors.counting()));
+        Map<Long, Long> counts = new HashMap<>();
+        for (Object[] row : appRepository.countItemsGroupedByApp(userId)) {
+            counts.put((Long) row[0], ((Number) row[1]).longValue());
+        }
         return apps.stream()
             .map(a -> new VaultAppDTO(
                 a.getId(), a.getName(), a.getDescription(), a.getIcon(),
@@ -67,13 +73,22 @@ public class VaultAppService {
         return VaultAppDTO.from(appRepository.save(app));
     }
 
+    /**
+     * 删除 app 及其下所有条目。
+     * <p>修正前:删除事务可能因异常回滚,导致 app.item_count 计数错位。
+     * 修正:删除条目后 {@code flush()} 强制同步,再重算 count。</p>
+     */
     @Transactional
     public void delete(Long userId, Long appId) {
         VaultApp app = appRepository.findByIdAndUserId(appId, userId)
             .orElseThrow(notFound());
-        // 先删条目
         itemRepository.findByUserIdAndAppIdOrderByCreatedAtDesc(userId, appId)
             .forEach(itemRepository::delete);
+        itemRepository.flush();
+        // 重算 item_count(此时 delete 已 flush,count 反映最新状态)
+        long count = itemRepository.countByAppId(appId);
+        app.setItemCount((int) count);
+        appRepository.save(app);
         appRepository.delete(app);
     }
 

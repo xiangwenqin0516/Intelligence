@@ -17,12 +17,15 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 /**
- * 认证服务：注册 / 登录 / 改密 / 获取当前用户。
+ * 认证服务:注册 / 登录 / 改密 / 获取当前用户。
  * <p>登录失败计数 + 5 次锁定 15 分钟。</p>
- * <p>登录接口不区分"用户不存在"与"密码错"，防账号枚举。</p>
+ * <p>登录接口不区分"用户不存在"与"密码错",防账号枚举。</p>
  */
 @Service
 public class AuthService {
+
+    /** 首注册用户自动提升为 ADMIN 的目标用户名(集中可配置)。 */
+    public static final String FIRST_ADMIN_USERNAME = "admin";
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -42,21 +45,11 @@ public class AuthService {
         this.jwtUtil = jwtUtil;
     }
 
-    /**
-     * 首注册用户自动提升为 ADMIN 的目标用户名(集中可配置)。
-     * <p>修正前使用 {@code userRepository.count() == 0} 判断,存在并发竞态:
-     * 两个请求同时进入时,两个事务都看不到对方尚未提交的 insert,
-     * 都会把自己设为 ADMIN,导致系统出现多个 ADMIN。改为基于用户名判定
-     * (用户名由 {@code RegisterRequest} 上的正则约束保证安全可控)。</p>
-     */
-    public static final String FIRST_ADMIN_USERNAME = "admin";
-
     @Transactional
     public LoginResult register(RegisterRequest req) {
         if (userRepository.existsByUsername(req.username())) {
             throw new BusinessException(ErrorCode.USER_ALREADY_EXISTS, "Username already exists");
         }
-        // 首注册用户自动为 ADMIN：仅当目标用户名 == FIRST_ADMIN_USERNAME 且系统无该用户时
         boolean isFirstUser = FIRST_ADMIN_USERNAME.equals(req.username())
             && userRepository.countByRole(Role.ADMIN) == 0;
         User user = User.builder()
@@ -81,7 +74,7 @@ public class AuthService {
             throw new BusinessException(ErrorCode.ACCOUNT_LOCKED,
                 "Account is locked, try again later");
         }
-        // 修正:过期锁定及时清理,避免 failedAttempts 与 lockedUntil 不一致导致的"自然延长锁定"
+        // 过期锁定及时清理,避免 failedAttempts 与 lockedUntil 不一致导致的"自然延长锁定"
         if (user.getLockedUntil() != null) {
             user.setLockedUntil(null);
         }
@@ -93,14 +86,9 @@ public class AuthService {
             throw invalidCredentials();
         }
 
-        // 登录成功：重置失败计数
-        if (user.getFailedAttempts() != null && user.getFailedAttempts() > 0) {
-            user.setFailedAttempts(0);
-            user.setLockedUntil(null);
-        }
-        user.setLastLoginAt(Instant.now());
+        // 修正 #12:登录成功逻辑抽到独立方法,便于复用和测试。
+        recordSuccessfulLogin(user);
         user = userRepository.save(user);
-
         return new LoginResult(jwtUtil.generateToken(user), UserDTO.from(user));
     }
 
@@ -126,8 +114,6 @@ public class AuthService {
      * <p>
      * 使用 {@link Propagation#REQUIRES_NEW} 开启独立事务,确保失败计数与锁定时间
      * 在外层事务因 {@link com.xwq.intelligence.common.BusinessException} 回滚时仍然持久化。
-     * 修正前:本方法被 {@link #login} 在异常抛出前调用,而外层事务在 RuntimeException 上回滚,
-     * 导致失败计数被一并回滚,锁定机制完全失效。
      * </p>
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -139,6 +125,16 @@ public class AuthService {
             user.setFailedAttempts(0);
         }
         userRepository.save(user);
+    }
+
+    /**
+     * 记录一次登录成功:重置失败计数、锁定时间,更新最后登录时间。
+     * <p>修正 #12:从 {@link #login} 抽出,职责单一。</p>
+     */
+    private void recordSuccessfulLogin(User user) {
+        user.setFailedAttempts(0);
+        user.setLockedUntil(null);
+        user.setLastLoginAt(Instant.now());
     }
 
     private BusinessException invalidCredentials() {

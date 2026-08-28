@@ -1,5 +1,6 @@
 package com.xwq.intelligence.security;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -19,7 +20,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.List;
 
 /**
- * Spring Security 6 配置：无状态 + JWT + CORS。
+ * Spring Security 6 配置:无状态 + JWT + CORS。
+ * <p>修正 #20:CORS 配置从 application.yml 读取,不再硬编码。</p>
  */
 @Configuration
 @EnableWebSecurity
@@ -27,6 +29,24 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
+
+    @Value("${app.cors.allowed-origins}")
+    private List<String> allowedOrigins;
+
+    @Value("${app.cors.allowed-methods}")
+    private List<String> allowedMethods;
+
+    @Value("${app.cors.allowed-headers}")
+    private String allowedHeaders;
+
+    @Value("${app.cors.exposed-headers}")
+    private List<String> exposedHeaders;
+
+    @Value("${app.cors.allow-credentials}")
+    private boolean allowCredentials;
+
+    @Value("${app.cors.max-age}")
+    private long maxAge;
 
     public SecurityConfig(JwtAuthFilter jwtAuthFilter) {
         this.jwtAuthFilter = jwtAuthFilter;
@@ -50,15 +70,12 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
-        cfg.setAllowedOrigins(List.of(
-            "http://localhost:5173",  // Vite dev
-            "http://localhost:4173"   // Vite preview
-        ));
-        cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
-        cfg.setAllowedHeaders(List.of("*"));
-        cfg.setExposedHeaders(List.of("Authorization"));
-        cfg.setAllowCredentials(false);
-        cfg.setMaxAge(3600L);
+        cfg.setAllowedOrigins(allowedOrigins);
+        cfg.setAllowedMethods(allowedMethods);
+        cfg.setAllowedHeaders(List.of(allowedHeaders.split(",")));
+        cfg.setExposedHeaders(exposedHeaders);
+        cfg.setAllowCredentials(allowCredentials);
+        cfg.setMaxAge(maxAge);
         UrlBasedCorsConfigurationSource src = new UrlBasedCorsConfigurationSource();
         src.registerCorsConfiguration("/**", cfg);
         return src;

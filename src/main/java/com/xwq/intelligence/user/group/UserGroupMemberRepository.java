@@ -23,4 +23,9 @@ public interface UserGroupMemberRepository extends JpaRepository<UserGroupMember
     @Modifying
     @Query("DELETE FROM UserGroupMember m WHERE m.userId = :userId AND m.groupId = :groupId")
     int deleteByUserIdAndGroupId(@Param("userId") Long userId, @Param("groupId") Long groupId);
+
+    /** 修正 #18:批量删除一个组的所有成员,一条 SQL 搞定,避免 N+1。 */
+    @Modifying
+    @Query("DELETE FROM UserGroupMember m WHERE m.groupId = :groupId")
+    int deleteAllByGroupId(@Param("groupId") Long groupId);
 }
