@@ -98,9 +98,7 @@ public class VaultItemService {
 
     private List<VaultItem> loadItems(Long userId, Long appId, String keyword) {
         if (keyword != null && !keyword.isBlank()) {
-            return itemRepository
-                .findByUserIdAndUsernameContainingIgnoreCaseOrNotesContainingIgnoreCase(
-                    userId, keyword.trim(), userId, keyword.trim());
+            return itemRepository.searchByUserAndKeyword(userId, keyword.trim());
         }
         if (appId != null) {
             return itemRepository.findByUserIdAndAppIdOrderByCreatedAtDesc(userId, appId);

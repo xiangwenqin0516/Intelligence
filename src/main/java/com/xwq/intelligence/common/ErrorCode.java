@@ -6,7 +6,7 @@ package com.xwq.intelligence.common;
  *   <li>0        成功</li>
  *   <li>4xx      客户端错误</li>
  *   <li>5xx      服务端错误</li>
- *   <li>1000+    业务错误（与 HTTP 状态码语义对齐但不强制一致）</li>
+ *   <li>1000+    业务错误(与 HTTP 状态码语义对齐但不强制一致)</li>
  * </ul>
  */
 public final class ErrorCode {

@@ -14,9 +14,14 @@ import java.util.Base64;
 
 /**
  * AES-256-GCM 加密服务。
- * <p>主密钥从环境变量 VAULT_MASTER_KEY 读取（Base64 编码，32 字节）。</p>
- * <p>输出格式：Base64( IV[12] || ciphertext || tag[16] )</p>
- * <p>使用静态方法 + 启动初始化，因为 JPA AttributeConverter 无法注入 Spring Bean。</p>
+ * <p>主密钥从环境变量 VAULT_MASTER_KEY 读取(Base64 编码,32 字节)。</p>
+ * <p>输出格式:Base64( IV[12] || ciphertext || tag[16] )</p>
+ *
+ * <h3>静态门面设计</h3>
+ * <p>
+ * JPA {@code AttributeConverter} 由 Hibernate 实例化,无法注入 Spring Bean,因此对外保留静态方法门面。
+ * 实现上通过 {@link Holder} 单例持有 Spring Bean 引用,避免使用静态可变字段带来的测试与多实例问题。
+ * </p>
  */
 @Component
 public class CryptoService {
@@ -25,14 +30,25 @@ public class CryptoService {
     private static final int GCM_TAG_BITS = 128;
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
 
-    private static SecretKey KEY;
-    private static final SecureRandom RANDOM = new SecureRandom();
+    /**
+     * 静态门面持有的单例 Bean 引用。
+     * <p>由 {@link PostConstruct} 写入,业务代码通过 {@link #encrypt}/{@link #decrypt} 静态方法访问。</p>
+     */
+    private static final Holder HOLDER = new Holder();
 
-    @Value("${app.vault.master-key:}")
-    private String masterKeyB64;
+    private final SecretKey key;
+    private final SecureRandom random = new SecureRandom();
+
+    public CryptoService(@Value("${app.vault.master-key:}") String masterKeyB64) {
+        this.key = buildKey(masterKeyB64);
+    }
 
     @PostConstruct
-    public void init() {
+    void register() {
+        HOLDER.set(this);
+    }
+
+    private static SecretKey buildKey(String masterKeyB64) {
         if (masterKeyB64 == null || masterKeyB64.isBlank()) {
             throw new IllegalStateException(
                 "VAULT_MASTER_KEY is required (32 bytes, Base64 encoded). "
@@ -50,17 +66,28 @@ public class CryptoService {
                 "VAULT_MASTER_KEY must be 32 bytes (256 bits) after Base64 decode, got "
                 + keyBytes.length + " bytes");
         }
-        KEY = new SecretKeySpec(keyBytes, "AES");
+        return new SecretKeySpec(keyBytes, "AES");
     }
 
+    /** 加密。委托单例实例,避免静态可变状态。 */
     public static String encrypt(String plain) {
         if (plain == null) return null;
-        ensureKey();
+        return HOLDER.require().doEncrypt(plain);
+    }
+
+    /** 解密。委托单例实例,避免静态可变状态。 */
+    public static String decrypt(String encryptedB64) {
+        if (encryptedB64 == null) return null;
+        return HOLDER.require().doDecrypt(encryptedB64);
+    }
+
+    /** 实例方法:便于测试与 Mock。 */
+    public String doEncrypt(String plain) {
         byte[] iv = new byte[IV_LENGTH];
-        RANDOM.nextBytes(iv);
+        random.nextBytes(iv);
         try {
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, KEY, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] cipherText = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
             byte[] output = new byte[IV_LENGTH + cipherText.length];
             System.arraycopy(iv, 0, output, 0, IV_LENGTH);
@@ -71,9 +98,8 @@ public class CryptoService {
         }
     }
 
-    public static String decrypt(String encryptedB64) {
-        if (encryptedB64 == null) return null;
-        ensureKey();
+    /** 实例方法:便于测试与 Mock。 */
+    public String doDecrypt(String encryptedB64) {
         byte[] input;
         try {
             input = Base64.getDecoder().decode(encryptedB64);
@@ -89,7 +115,7 @@ public class CryptoService {
         System.arraycopy(input, IV_LENGTH, cipherText, 0, cipherText.length);
         try {
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, KEY, new GCMParameterSpec(GCM_TAG_BITS, iv));
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] plain = cipher.doFinal(cipherText);
             return new String(plain, StandardCharsets.UTF_8);
         } catch (Exception e) {
@@ -97,9 +123,23 @@ public class CryptoService {
         }
     }
 
-    private static void ensureKey() {
-        if (KEY == null) {
-            throw new IllegalStateException("CryptoService not initialized");
+    /**
+     * 单例 Holder。volatile + 不可变 Holder,线程安全;
+     * 避免使用 static 字段存储 KEY 等可变状态。
+     */
+    private static final class Holder {
+        private volatile CryptoService instance;
+
+        void set(CryptoService service) {
+            this.instance = service;
+        }
+
+        CryptoService require() {
+            CryptoService s = instance;
+            if (s == null) {
+                throw new IllegalStateException("CryptoService not initialized");
+            }
+            return s;
         }
     }
 }

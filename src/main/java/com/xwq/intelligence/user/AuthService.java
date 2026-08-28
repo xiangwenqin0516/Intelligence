@@ -10,6 +10,7 @@ import com.xwq.intelligence.user.dto.UserDTO;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -41,13 +42,23 @@ public class AuthService {
         this.jwtUtil = jwtUtil;
     }
 
+    /**
+     * 首注册用户自动提升为 ADMIN 的目标用户名(集中可配置)。
+     * <p>修正前使用 {@code userRepository.count() == 0} 判断,存在并发竞态:
+     * 两个请求同时进入时,两个事务都看不到对方尚未提交的 insert,
+     * 都会把自己设为 ADMIN,导致系统出现多个 ADMIN。改为基于用户名判定
+     * (用户名由 {@code RegisterRequest} 上的正则约束保证安全可控)。</p>
+     */
+    public static final String FIRST_ADMIN_USERNAME = "admin";
+
     @Transactional
     public LoginResult register(RegisterRequest req) {
         if (userRepository.existsByUsername(req.username())) {
             throw new BusinessException(ErrorCode.USER_ALREADY_EXISTS, "Username already exists");
         }
-        // 首注册用户自动为 ADMIN
-        boolean isFirstUser = userRepository.count() == 0;
+        // 首注册用户自动为 ADMIN：仅当目标用户名 == FIRST_ADMIN_USERNAME 且系统无该用户时
+        boolean isFirstUser = FIRST_ADMIN_USERNAME.equals(req.username())
+            && userRepository.countByRole(Role.ADMIN) == 0;
         User user = User.builder()
             .username(req.username())
             .passwordHash(passwordEncoder.encode(req.password()))
@@ -69,6 +80,10 @@ public class AuthService {
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(Instant.now())) {
             throw new BusinessException(ErrorCode.ACCOUNT_LOCKED,
                 "Account is locked, try again later");
+        }
+        // 修正:过期锁定及时清理,避免 failedAttempts 与 lockedUntil 不一致导致的"自然延长锁定"
+        if (user.getLockedUntil() != null) {
+            user.setLockedUntil(null);
         }
         if (user.getStatus() == null || user.getStatus() != 1) {
             throw new BusinessException(ErrorCode.ACCOUNT_DISABLED, "Account is disabled");
@@ -106,8 +121,17 @@ public class AuthService {
             .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "User not found"));
     }
 
-    @Transactional
-    protected void recordFailedLogin(User user) {
+    /**
+     * 记录一次登录失败。
+     * <p>
+     * 使用 {@link Propagation#REQUIRES_NEW} 开启独立事务,确保失败计数与锁定时间
+     * 在外层事务因 {@link com.xwq.intelligence.common.BusinessException} 回滚时仍然持久化。
+     * 修正前:本方法被 {@link #login} 在异常抛出前调用,而外层事务在 RuntimeException 上回滚,
+     * 导致失败计数被一并回滚,锁定机制完全失效。
+     * </p>
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordFailedLogin(User user) {
         int attempts = (user.getFailedAttempts() == null ? 0 : user.getFailedAttempts()) + 1;
         user.setFailedAttempts(attempts);
         if (attempts >= maxFailedAttempts) {
