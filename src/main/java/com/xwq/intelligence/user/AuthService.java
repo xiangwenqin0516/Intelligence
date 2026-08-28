@@ -7,6 +7,8 @@ import com.xwq.intelligence.user.dto.ChangePasswordRequest;
 import com.xwq.intelligence.user.dto.LoginRequest;
 import com.xwq.intelligence.user.dto.RegisterRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -23,6 +25,8 @@ import java.time.temporal.ChronoUnit;
  */
 @Service
 public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -42,23 +46,15 @@ public class AuthService {
         this.jwtUtil = jwtUtil;
     }
 
-    /**
-     * 首注册用户自动提升为 ADMIN 的目标用户名(集中可配置)。
-     * <p>修正前使用 {@code userRepository.count() == 0} 判断,存在并发竞态:
-     * 两个请求同时进入时,两个事务都看不到对方尚未提交的 insert,
-     * 都会把自己设为 ADMIN,导致系统出现多个 ADMIN。改为基于用户名判定
-     * (用户名由 {@code RegisterRequest} 上的正则约束保证安全可控)。</p>
-     */
-    public static final String FIRST_ADMIN_USERNAME = "admin";
-
     @Transactional
     public LoginResult register(RegisterRequest req) {
         if (userRepository.existsByUsername(req.username())) {
             throw new BusinessException(ErrorCode.USER_ALREADY_EXISTS, "Username already exists");
         }
-        // 首注册用户自动为 ADMIN：仅当目标用户名 == FIRST_ADMIN_USERNAME 且系统无该用户时
-        boolean isFirstUser = FIRST_ADMIN_USERNAME.equals(req.username())
-            && userRepository.countByRole(Role.ADMIN) == 0;
+        // 首注册用户自动为 ADMIN
+        boolean isFirstUser = userRepository.count() == 0;
+        log.info("REGISTER: username={}, isFirstUser={}, willAssignRole={}",
+            req.username(), isFirstUser, isFirstUser ? Role.ADMIN : Role.USER);
         User user = User.builder()
             .username(req.username())
             .passwordHash(passwordEncoder.encode(req.password()))
@@ -76,6 +72,9 @@ public class AuthService {
     public LoginResult login(LoginRequest req) {
         User user = userRepository.findByUsername(req.username())
             .orElseThrow(this::invalidCredentials);
+
+        log.info("LOGIN: userId={}, username={}, role={}, status={}",
+            user.getId(), user.getUsername(), user.getRole(), user.getStatus());
 
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(Instant.now())) {
             throw new BusinessException(ErrorCode.ACCOUNT_LOCKED,

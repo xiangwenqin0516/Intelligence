@@ -1,8 +1,11 @@
 package com.xwq.intelligence.common;
 
+import lombok.Getter;
+
 /**
  * 业务异常。Service/Controller 抛出后由 GlobalExceptionHandler 统一处理。
  */
+@Getter
 public class BusinessException extends RuntimeException {
 
     private final int code;
@@ -17,7 +20,4 @@ public class BusinessException extends RuntimeException {
         this.code = code;
     }
 
-    public int getCode() {
-        return code;
-    }
 }

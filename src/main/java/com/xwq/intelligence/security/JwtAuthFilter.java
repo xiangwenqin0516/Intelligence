@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Collection;
 import java.util.Optional;
 
 /**
@@ -42,7 +44,15 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                                     @NonNull FilterChain chain)
             throws ServletException, IOException {
         String header = request.getHeader(HEADER);
-        if (header == null || !header.startsWith(PREFIX)) {
+        if (header == null) {
+            log.info("AUTH_FILTER: no Authorization header, path={}", request.getRequestURI());
+            chain.doFilter(request, response);
+            return;
+        }
+        if (!header.startsWith(PREFIX)) {
+            log.warn("AUTH_FILTER: bad header format, path={}, headerPrefix={}",
+                request.getRequestURI(),
+                header.length() > 20 ? header.substring(0, 20) + "..." : header);
             chain.doFilter(request, response);
             return;
         }
@@ -50,18 +60,34 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         String token = header.substring(PREFIX.length());
         try {
             Long userId = jwtUtil.getUserId(token);
-            if (userId != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                Optional<UserDetails> userDetailsOpt = userDetailsService.loadUserById(userId);
-                if (userDetailsOpt.isPresent() && userDetailsOpt.get().isEnabled()) {
-                    UserDetails userDetails = userDetailsOpt.get();
+            if (userId == null) {
+                log.warn("AUTH_FILTER: token parsed but userId is null, path={}", request.getRequestURI());
+                chain.doFilter(request, response);
+                return;
+            }
+            if (SecurityContextHolder.getContext().getAuthentication() != null) {
+                chain.doFilter(request, response);
+                return;
+            }
+            Optional<UserDetails> userDetailsOpt = userDetailsService.loadUserById(userId);
+            if (userDetailsOpt.isPresent()) {
+                UserDetails userDetails = userDetailsOpt.get();
+                if (!userDetails.isEnabled()) {
+                    log.warn("AUTH_FILTER: userId={} is disabled, reject", userId);
+                } else {
+                    Collection<? extends GrantedAuthority> auths = userDetails.getAuthorities();
+                    log.info("AUTH_FILTER: userId={}, enabled=true, authorities={}",
+                        userId, auths.stream().map(GrantedAuthority::getAuthority).toList());
                     UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
-                        userDetails, null, userDetails.getAuthorities());
+                        userDetails, null, auths);
                     auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                     SecurityContextHolder.getContext().setAuthentication(auth);
                 }
+            } else {
+                log.warn("AUTH_FILTER: userId={} not found in DB, path={}", userId, request.getRequestURI());
             }
         } catch (Exception e) {
-            log.debug("JWT parse failed: {}", e.getMessage());
+            log.warn("AUTH_FILTER: JWT parse failed: {}", e.getMessage());
         }
 
         chain.doFilter(request, response);

@@ -1,16 +1,27 @@
 package com.xwq.intelligence.security;
 
+import tools.jackson.databind.ObjectMapper;
+import com.xwq.intelligence.common.ApiResponse;
+import com.xwq.intelligence.common.ErrorCode;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -26,10 +37,14 @@ import java.util.List;
 @EnableMethodSecurity
 public class SecurityConfig {
 
-    private final JwtAuthFilter jwtAuthFilter;
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
-    public SecurityConfig(JwtAuthFilter jwtAuthFilter) {
+    private final JwtAuthFilter jwtAuthFilter;
+    private final ObjectMapper objectMapper;
+
+    public SecurityConfig(JwtAuthFilter jwtAuthFilter, ObjectMapper objectMapper) {
         this.jwtAuthFilter = jwtAuthFilter;
+        this.objectMapper = objectMapper;
     }
 
     @Bean
@@ -43,8 +58,49 @@ public class SecurityConfig {
                 .requestMatchers("/error").permitAll()
                 .anyRequest().authenticated()
             )
+            .exceptionHandling(ex -> ex
+                .accessDeniedHandler(jsonAccessDeniedHandler())
+                .authenticationEntryPoint(jsonAuthenticationEntryPoint())
+            )
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
+    }
+
+    /**
+     * 自定义 403 处理器：把"权限不足"改成 ApiResponse 格式 + 打印拒绝详情。
+     * 默认 handler 走 BasicErrorController，返回带 timestamp/error/path 的标准错误体，
+     * 完全绕开 @RestControllerAdvice，前端拿不到业务码。
+     */
+    @Bean
+    public AccessDeniedHandler jsonAccessDeniedHandler() {
+        return (request, response, ex) -> {
+            log.warn("ACCESS_DENIED: path={}, method={}, principal={}, required={}",
+                request.getRequestURI(), request.getMethod(),
+                request.getUserPrincipal() != null ? request.getUserPrincipal().getName() : "anonymous",
+                ex.getMessage());
+            writeJson(response, HttpServletResponse.SC_FORBIDDEN,
+                ApiResponse.error(ErrorCode.FORBIDDEN, "权限不足: " + ex.getMessage()));
+        };
+    }
+
+    /**
+     * 自定义 401 处理器：未登录或 token 无效。同样换成 ApiResponse 格式。
+     */
+    @Bean
+    public AuthenticationEntryPoint jsonAuthenticationEntryPoint() {
+        return (request, response, ex) -> {
+            log.warn("AUTH_REQUIRED: path={}, method={}, reason={}",
+                request.getRequestURI(), request.getMethod(), ex.getMessage());
+            writeJson(response, HttpServletResponse.SC_UNAUTHORIZED,
+                ApiResponse.error(ErrorCode.UNAUTHORIZED, "未登录或登录已过期"));
+        };
+    }
+
+    private void writeJson(HttpServletResponse response, int status, Object body) throws java.io.IOException {
+        response.setStatus(status);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write(objectMapper.writeValueAsString(body));
     }
 
     @Bean
