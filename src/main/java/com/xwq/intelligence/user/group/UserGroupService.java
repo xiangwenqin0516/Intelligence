@@ -72,8 +72,8 @@ public class UserGroupService {
         if (!groupRepository.existsById(id)) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "Group not found");
         }
-        // 先清成员
-        memberRepository.findByGroupId(id).forEach(memberRepository::delete);
+        // 修正 #18:批量删除成员,一条 SQL 搞定,避免 N+1。
+        memberRepository.deleteAllByGroupId(id);
         groupRepository.deleteById(id);
     }
 

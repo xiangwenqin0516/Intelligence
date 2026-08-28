@@ -11,11 +11,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
-
 /**
- * 用户管理 Service（仅管理员）。
- * <p>边界规则：</p>
+ * 用户管理 Service(仅管理员)。
+ * <p>边界规则:</p>
  * <ul>
  *   <li>不能删除最后一个 ADMIN</li>
  *   <li>不能降级最后一个 ADMIN</li>
@@ -66,12 +64,13 @@ public class UserService {
     @Transactional
     public UserDTO update(Long id, Long currentUserId, UpdateUserRequest req) {
         User user = userRepository.findById(id).orElseThrow(notFound());
+        // 修正 #13:ensureNotSelf 只在最外层调用一次,不再在 status 分支重复调用。
         ensureNotSelf(id, currentUserId, "update");
 
         if (req.email() != null) user.setEmail(req.email());
         if (req.displayName() != null) user.setDisplayName(req.displayName());
 
-        // 降级 ADMIN → USER：必须是最后一个管理员时禁止
+        // 降级 ADMIN → USER:必须是最后一个管理员时禁止
         if (req.role() != null && req.role() != user.getRole() && user.getRole() == Role.ADMIN) {
             ensureNotLastAdmin(id);
             user.setRole(req.role());
@@ -79,9 +78,8 @@ public class UserService {
             user.setRole(req.role());
         }
 
-        // 禁用自己：禁止
+        // 禁用自己:禁止
         if (req.status() != null && req.status() == 0) {
-            ensureNotSelf(id, currentUserId, "disable");
             user.setStatus(0);
         } else if (req.status() != null) {
             user.setStatus(req.status());
@@ -115,9 +113,15 @@ public class UserService {
         }
     }
 
+    /**
+     * 修正 #14:排除目标管理员本身后,统计剩余 ADMIN 数。
+     * <p>修正前 countByRole 没排除自己,逻辑虽不会出错(因为 ADMIN 删自己会被 ensureNotSelf 拦住),
+     * 但当 targetId 传入其他 ADMIN 时,统计包含 targetId 不正确(应该统计"删完之后还剩几个")。
+     * 现在改为排除 targetId。</p>
+     */
     private void ensureNotLastAdmin(Long adminId) {
-        long adminCount = userRepository.countByRole(Role.ADMIN);
-        if (adminCount <= 1) {
+        long otherAdmins = userRepository.countByRoleAndIdNot(Role.ADMIN, adminId);
+        if (otherAdmins == 0) {
             throw new BusinessException(ErrorCode.CANNOT_DELETE_LAST_ADMIN,
                 "Cannot remove/demote the last admin");
         }

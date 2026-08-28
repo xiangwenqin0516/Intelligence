@@ -1,6 +1,8 @@
 package com.xwq.intelligence.vault;
 
 import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -22,9 +24,16 @@ import java.util.Base64;
  * JPA {@code AttributeConverter} 由 Hibernate 实例化,无法注入 Spring Bean,因此对外保留静态方法门面。
  * 实现上通过 {@link Holder} 单例持有 Spring Bean 引用,避免使用静态可变字段带来的测试与多实例问题。
  * </p>
+ *
+ * <h3>Dev Mode(修正 #17)</h3>
+ * <p>当 {@code spring.profiles.active=dev} 且 {@code VAULT_MASTER_KEY} 未注入时,
+ * 自动生成一个随机 32 字节密钥并仅以 WARN 日志告警,方便本地开发但不影响生产。
+ * 生产环境必须显式注入密钥(否则启动失败)。</p>
  */
 @Component
 public class CryptoService {
+
+    private static final Logger log = LoggerFactory.getLogger(CryptoService.class);
 
     private static final int IV_LENGTH = 12;
     private static final int GCM_TAG_BITS = 128;
@@ -38,9 +47,26 @@ public class CryptoService {
 
     private final SecretKey key;
     private final SecureRandom random = new SecureRandom();
+    private final boolean devModeAutoKey;
 
-    public CryptoService(@Value("${app.vault.master-key:}") String masterKeyB64) {
-        this.key = buildKey(masterKeyB64);
+    public CryptoService(
+            @Value("${app.vault.master-key:}") String masterKeyB64,
+            @Value("${spring.profiles.active:prod}") String[] activeProfiles) {
+        boolean dev = java.util.Arrays.asList(activeProfiles).contains("dev");
+        if (isBlank(masterKeyB64)) {
+            if (dev) {
+                this.key = generateRandomKey();
+                this.devModeAutoKey = true;
+                log.warn("=========================================================");
+                log.warn("[CryptoService] DEV MODE: VAULT_MASTER_KEY 未注入,已自动生成临时密钥");
+                log.warn("[CryptoService] 重启后所有加密数据将无法解密!生产环境严禁使用!");
+                log.warn("=========================================================");
+                return;
+            }
+            throw new IllegalStateException(buildKeyErrorMessage("is required"));
+        }
+        this.key = buildKeyFromBase64(masterKeyB64);
+        this.devModeAutoKey = false;
     }
 
     @PostConstruct
@@ -48,13 +74,7 @@ public class CryptoService {
         HOLDER.set(this);
     }
 
-    private static SecretKey buildKey(String masterKeyB64) {
-        if (masterKeyB64 == null || masterKeyB64.isBlank()) {
-            throw new IllegalStateException(
-                "VAULT_MASTER_KEY is required (32 bytes, Base64 encoded). "
-                + "Generate one with PowerShell: "
-                + "[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))");
-        }
+    private static SecretKey buildKeyFromBase64(String masterKeyB64) {
         byte[] keyBytes;
         try {
             keyBytes = Base64.getDecoder().decode(masterKeyB64);
@@ -62,11 +82,26 @@ public class CryptoService {
             throw new IllegalStateException("VAULT_MASTER_KEY must be Base64 encoded", e);
         }
         if (keyBytes.length != 32) {
-            throw new IllegalStateException(
-                "VAULT_MASTER_KEY must be 32 bytes (256 bits) after Base64 decode, got "
-                + keyBytes.length + " bytes");
+            throw new IllegalStateException(buildKeyErrorMessage(
+                "must be 32 bytes (256 bits) after Base64 decode, got " + keyBytes.length + " bytes"));
         }
         return new SecretKeySpec(keyBytes, "AES");
+    }
+
+    private static SecretKey generateRandomKey() {
+        byte[] keyBytes = new byte[32];
+        new SecureRandom().nextBytes(keyBytes);
+        return new SecretKeySpec(keyBytes, "AES");
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private static String buildKeyErrorMessage(String detail) {
+        return "VAULT_MASTER_KEY " + detail + " (32 bytes, Base64 encoded). "
+            + "Generate one with PowerShell: "
+            + "[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))";
     }
 
     /** 加密。委托单例实例,避免静态可变状态。 */
@@ -121,6 +156,10 @@ public class CryptoService {
         } catch (Exception e) {
             throw new IllegalStateException("Decryption failed (key changed or ciphertext corrupted)", e);
         }
+    }
+
+    public boolean isDevModeAutoKey() {
+        return devModeAutoKey;
     }
 
     /**

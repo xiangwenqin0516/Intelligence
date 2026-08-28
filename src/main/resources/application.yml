@@ -2,7 +2,7 @@ spring:
   application:
     name: intelligence
 
-  # DataSource: 默认连 NAS 上的 MySQL（参考 docker-compose.yml 里的 dev_db 库）
+  # DataSource: 默认连 NAS 上的 MySQL(参考 docker-compose.yml 里的 dev_db 库)
   # 切换环境时通过环境变量覆盖即可
   datasource:
     url: jdbc:mysql://${DB_HOST:192.168.31.215}:${DB_PORT:3306}/${DB_NAME:dev_db}?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
@@ -12,15 +12,15 @@ spring:
 
   jpa:
     hibernate:
-      # 开发用 update，会自动建表/补字段；上线前改成 validate 或 none，配合 Flyway/Liquibase
+      # 开发用 update,会自动建表/补字段;上线前改成 validate 或 none,配合 Flyway/Liquibase
       ddl-auto: update
     properties:
       hibernate:
-        # 显式指定方言，避免连不上时再被 "Unable to determine Dialect" 误导
+        # 显式指定方言,避免连不上时再被 "Unable to determine Dialect" 误导
         dialect: org.hibernate.dialect.MySQLDialect
         format_sql: true
     show-sql: false
-    # 关闭 OSIV，避免事务边界模糊和懒加载坑
+    # 关闭 OSIV,避免事务边界模糊和懒加载坑
     open-in-view: false
 
   jackson:
@@ -39,18 +39,37 @@ server:
 # 应用自定义配置
 app:
   jwt:
-    # HS256 密钥，至少 32 字节（256 bit）。生产环境必须改、必须从环境变量注入
+    # HS256 密钥,至少 32 字节(256 bit)。生产环境必须改、必须从环境变量注入
     secret: ${JWT_SECRET:dev-secret-please-change-me-to-a-strong-random-string-32bytes-min}
-    # Token 有效期（毫秒）：默认 24 小时
+    # Token 有效期(毫秒):默认 24 小时
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
   vault:
-    # AES-256 主密钥，必须 32 字节，Base64 编码。生产环境必须从环境变量注入
+    # AES-256 主密钥,必须 32 字节,Base64 编码。
+    # 生产环境必须从环境变量注入;dev profile 下允许为空(自动生成临时密钥,日志 WARN 告警)。
     master-key: ${VAULT_MASTER_KEY:}
   security:
     # 登录失败 5 次锁定
     max-failed-attempts: 5
-    # 锁定时长（分钟）
+    # 锁定时长(分钟)
     lock-duration-minutes: 15
+  # 修正 #20:CORS 允许的源地址,集中配置而非硬编码在 SecurityConfig
+  cors:
+    allowed-origins:
+      - http://localhost:5173    # Vite dev
+      - http://localhost:4173    # Vite preview
+    allowed-methods:
+      - GET
+      - POST
+      - PUT
+      - DELETE
+      - PATCH
+      - OPTIONS
+    allowed-headers: "*"
+    exposed-headers:
+      - Authorization
+      - X-Biz-Code
+    allow-credentials: false
+    max-age: 3600
 
 logging:
   level:

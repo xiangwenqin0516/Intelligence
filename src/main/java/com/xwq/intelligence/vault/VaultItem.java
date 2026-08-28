@@ -21,8 +21,11 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 import java.time.Instant;
 
 /**
- * 保管箱条目：具体的用户名/密码对。
+ * 保管箱条目:具体的用户名/密码对。
  * <p>password 字段经过 EncryptedStringConverter 自动加/解密。</p>
+ *
+ * <p>修正 #24:显式覆盖 {@link #toString()},排除 password 字段,避免日志/调试输出
+ * 泄露明文密码。即便 Lombok 自动生成 toString,我们也手写覆盖。</p>
  */
 @Entity
 @Table(
@@ -48,7 +51,7 @@ public class VaultItem {
     @Column(name = "app_id", nullable = false)
     private Long appId;
 
-    /** 冗余字段，便于按用户过滤 + 防止跨用户访问的二次校验 */
+    /** 冗余字段,便于按用户过滤 + 防止跨用户访问的二次校验 */
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
@@ -72,4 +75,22 @@ public class VaultItem {
     @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /**
+     * 显式排除 password 字段,避免日志/异常堆栈泄露明文。
+     */
+    @Override
+    public String toString() {
+        return "VaultItem{" +
+            "id=" + id +
+            ", appId=" + appId +
+            ", userId=" + userId +
+            ", username='" + username + ''' +
+            ", url='" + url + ''' +
+            ", notes='" + notes + ''' +
+            ", createdAt=" + createdAt +
+            ", updatedAt=" + updatedAt +
+            ", password='[REDACTED]'" +
+            '}';
+    }
 }

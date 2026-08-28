@@ -18,22 +18,30 @@ import java.util.Map;
 /**
  * 全局异常处理。
  * <ul>
- *   <li>BusinessException  → 业务错误（按业务码返回）</li>
+ *   <li>BusinessException  → 业务错误(按业务码返回;同步在响应头 {@code X-Biz-Code} 透出)</li>
  *   <li>MethodArgumentNotValidException → 入参校验失败 → 400 + 字段错误</li>
  *   <li>AuthenticationException → 401</li>
  *   <li>AccessDeniedException → 403</li>
- *   <li>其他 → 500，记录日志但不返回堆栈</li>
+ *   <li>其他 → 500,记录日志但不返回堆栈</li>
  * </ul>
+ *
+ * <p>修正 #10:业务码统一映射 HTTP 200 的策略会导致监控、CDN 缓存、告警失效。
+ * 现保留 HTTP 200 语义(避免影响前端分页/loading 状态),但在响应头加上 {@code X-Biz-Code},
+ * 让前端/监控系统可通过 header 区分业务错误与系统错误。</p>
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    /** 响应头 key:业务码,用于前端区分错误类型、监控告警。 */
+    public static final String BIZ_CODE_HEADER = "X-Biz-Code";
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
         HttpStatus status = mapStatus(e.getCode());
-        return ResponseEntity.status(status).body(ApiResponse.error(e.getCode(), e.getMessage()));
+        return ResponseEntity.status(status)
+            .header(BIZ_CODE_HEADER, String.valueOf(e.getCode()))
+            .body(ApiResponse.error(e.getCode(), e.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -43,18 +51,21 @@ public class GlobalExceptionHandler {
             errors.put(fe.getField(), fe.getDefaultMessage());
         }
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
             .body(new ApiResponse<>(ErrorCode.BAD_REQUEST, "Validation failed", errors));
     }
 
     @ExceptionHandler({AuthenticationException.class, BadCredentialsException.class})
     public ResponseEntity<ApiResponse<Void>> handleAuth(AuthenticationException e) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.UNAUTHORIZED))
             .body(ApiResponse.error(ErrorCode.UNAUTHORIZED, "Unauthorized"));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccessDenied(AccessDeniedException e) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.FORBIDDEN))
             .body(ApiResponse.error(ErrorCode.FORBIDDEN, "Forbidden"));
     }
 
@@ -62,12 +73,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleAny(Exception e) {
         log.error("Unhandled exception", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.INTERNAL))
             .body(ApiResponse.error(ErrorCode.INTERNAL, "Internal error"));
     }
 
     private static HttpStatus mapStatus(int code) {
         if (code >= 1000) {
-            // 业务错误默认按 200 返回，业务码体现语义
+            // 业务错误默认按 200 返回,业务码体现语义(同时通过 X-Biz-Code 响应头暴露)
             return HttpStatus.OK;
         }
         return switch (code) {
