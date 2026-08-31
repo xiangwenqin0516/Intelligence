@@ -77,7 +77,7 @@ public class VaultItem {
     private Instant updatedAt;
 
     /**
-     * 显式排除 password 字段,避免日志/异常堆栈泄露明文。
+     * 显式排除 password 字段，避免日志/异常堆栈泄露明文。
      */
     @Override
     public String toString() {
@@ -85,9 +85,9 @@ public class VaultItem {
             "id=" + id +
             ", appId=" + appId +
             ", userId=" + userId +
-            ", username='" + username + ''' +
-            ", url='" + url + ''' +
-            ", notes='" + notes + ''' +
+            ", username='" + username + '\'' +
+            ", url='" + url + '\'' +
+            ", notes='" + notes + '\'' +
             ", createdAt=" + createdAt +
             ", updatedAt=" + updatedAt +
             ", password='[REDACTED]'" +

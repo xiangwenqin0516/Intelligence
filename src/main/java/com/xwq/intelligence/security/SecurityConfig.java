@@ -1,5 +1,6 @@
 package com.xwq.intelligence.security;
 
+import org.springframework.beans.factory.annotation.Value;
 import tools.jackson.databind.ObjectMapper;
 import com.xwq.intelligence.common.ApiResponse;
 import com.xwq.intelligence.common.ErrorCode;
@@ -41,6 +42,10 @@ public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
     private final ObjectMapper objectMapper;
+
+    /** 允许跨域的来源，逗号分隔。生产可设为空（同源通过 nginx 转发，不需要 CORS） */
+    @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:4173}")
+    private String allowedOrigins;
 
     public SecurityConfig(JwtAuthFilter jwtAuthFilter, ObjectMapper objectMapper) {
         this.jwtAuthFilter = jwtAuthFilter;
@@ -106,10 +111,11 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
-        cfg.setAllowedOrigins(List.of(
-            "http://localhost:5173",  // Vite dev
-            "http://localhost:4173"   // Vite preview
-        ));
+        // 把逗号分隔的字符串拆成列表，空字符串表示完全不允许跨域（生产同源场景）
+        List<String> origins = allowedOrigins == null || allowedOrigins.isBlank()
+            ? List.of()
+            : List.of(allowedOrigins.split("\\s*,\\s*"));
+        cfg.setAllowedOrigins(origins);
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         cfg.setAllowedHeaders(List.of("*"));
         cfg.setExposedHeaders(List.of("Authorization"));

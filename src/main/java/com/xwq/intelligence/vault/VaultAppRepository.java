@@ -15,6 +15,8 @@ public interface VaultAppRepository extends JpaRepository<VaultApp, Long> {
 
     Optional<VaultApp> findByIdAndUserId(Long id, Long userId);
 
+    Optional<VaultApp> findByUserIdAndName(Long userId, String name);
+
     boolean existsByUserIdAndName(Long userId, String name);
 
     long countByUserId(Long userId);

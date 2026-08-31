@@ -41,9 +41,8 @@ public final class RolePermissionMapping {
         "GROUP_MANAGE_MEMBERS"
     );
 
-    /** 角色继承图:key 为子角色,value 为父角色(可空)。 */
+    /** 角色继承图:只有"有父角色"的关系才需要登记。USER 是根,没父角色所以不列。 */
     private static final Map<Role, Role> INHERITANCE = Map.of(
-        Role.USER, null,
         Role.ADMIN, Role.USER
     );
 

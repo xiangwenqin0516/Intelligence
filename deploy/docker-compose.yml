@@ -1,0 +1,99 @@
+# 百宝箱 - 完整部署：MySQL + 后端 + 前端
+# 用法：
+#   1. cp .env.example .env  并填入实际值（特别是 VAULT_MASTER_KEY 和 JWT_SECRET）
+#   2. docker compose up -d --build
+#
+# 注意：build context 用了相对路径，期望以下目录结构：
+#   /path/to/
+#     Intelligence/         ← 后端
+#     IntelligencePortal/   ← 前端
+#   docker-compose.yml
+#   .env
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: treasure-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: dev_db
+      MYSQL_USER: dev
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    command:
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --default-authentication-plugin=mysql_native_password
+      --max_connections=200
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - treasure-net
+
+  backend:
+    build:
+      context: ..          # Intelligence 目录
+      dockerfile: Dockerfile
+    image: treasure-backend:latest
+    container_name: treasure-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # DB 用容器名（同一个 docker network）
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: dev_db
+      DB_USER: dev
+      DB_PASSWORD: ${DB_PASSWORD}
+      # JWT
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      # Vault 主密钥
+      VAULT_MASTER_KEY: ${VAULT_MASTER_KEY}
+      SERVER_PORT: 8080
+      # CORS：生产是同源（nginx 代理），不需要跨域，留空即可
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-}
+      # P8: MiniMax LLM（OpenAI 兼容）—— 不配就关闭 LLM，自动走正则
+      MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
+      MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-https://api.minimaxi.com/v1}
+      MINIMAX_MODEL: ${MINIMAX_MODEL:-MiniMax-M3}
+      LLM_ENABLED: ${LLM_ENABLED:-false}
+      # 时区
+      TZ: Asia/Shanghai
+    expose:
+      - "8080"
+    networks:
+      - treasure-net
+
+  frontend:
+    build:
+      context: ../IntelligencePortal
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    image: treasure-frontend:latest
+    container_name: treasure-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"            # 暴露 80 端口给浏览器
+    networks:
+      - treasure-net
+
+networks:
+  treasure-net:
+    driver: bridge
+
+volumes:
+  mysql_data:
+    driver: local

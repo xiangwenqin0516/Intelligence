@@ -11,6 +11,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -67,6 +68,17 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
             .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.FORBIDDEN))
             .body(ApiResponse.error(ErrorCode.FORBIDDEN, "Forbidden"));
+    }
+
+    /**
+     * Spring Boot 4 默认对未知路径抛 NoResourceFoundException → 落到 500。
+     * 这里把它转成 404，行为更标准。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNotFound(NoResourceFoundException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.NOT_FOUND))
+            .body(ApiResponse.error(ErrorCode.NOT_FOUND, "Not found"));
     }
 
     @ExceptionHandler(Exception.class)
