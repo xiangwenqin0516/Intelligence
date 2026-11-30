@@ -25,7 +25,7 @@ import java.util.Map;
  * <ul>
  *   <li>GET  /api/vault/items?appId=&keyword=&reveal=  列表（默认脱敏，reveal=true 全部明文）</li>
  *   <li>GET  /api/vault/items/{id}?reveal=             详情（默认脱敏）</li>
- *   <li>GET  /api/vault/items/{id}/reveal              单条明文（审计日志）</li>
+ *   <li>GET  /api/vault/items/{id}/reveal              单条明文（写操作日志）</li>
  *   <li>POST/PUT/DELETE                                增改删</li>
  * </ul>
  */

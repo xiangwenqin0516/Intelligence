@@ -42,7 +42,7 @@ public class VaultItemService {
         return reveal ? VaultItemDTO.revealed(item, appName) : VaultItemDTO.masked(item, appName);
     }
 
-    /** 单独获取明文密码（写入审计日志） */
+    /** 单独获取明文密码（写入操作日志） */
     @Transactional(readOnly = true)
     public String revealPassword(Long userId, Long itemId) {
         VaultItem item = itemRepository.findByIdAndUserId(itemId, userId)
@@ -53,6 +53,9 @@ public class VaultItemService {
 
     @Transactional
     public VaultItemDTO create(Long userId, VaultItemRequest req) {
+        if (req.password() == null || req.password().isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Password is required");
+        }
         VaultApp app = appRepository.findByIdAndUserId(req.appId(), userId)
             .orElseThrow(() -> new BusinessException(ErrorCode.VAULT_NOT_FOUND, "Vault app not found"));
         VaultItem item = VaultItem.builder()
