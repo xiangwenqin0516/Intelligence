@@ -60,6 +60,15 @@ public class User {
     @Column(name = "display_name", length = 100)
     private String displayName;
 
+    /**
+     * 微信 openid（小程序用户唯一标识）。
+     * <p>为空表示该账号未绑定微信。为 null 时不参与唯一性判断，
+     * 因此这里不声明 unique 约束，避免 Hibernate 在已有数据的表上重建索引；
+     * 唯一性由 {@link UserRepository#existsByWxOpenid(String)} 在服务层保证。</p>
+     */
+    @Column(name = "wx_openid", length = 64)
+    private String wxOpenid;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Role role;

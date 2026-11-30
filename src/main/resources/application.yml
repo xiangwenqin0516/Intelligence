@@ -55,6 +55,11 @@ app:
     llm:
       enabled: ${LLM_ENABLED:false}
       timeout-seconds: 30
+  wx:
+    # 微信小程序 AppID / AppSecret（微信公众平台 -> 开发管理 -> 开发设置）
+    # 不配置时 POST /api/auth/wx-login 返回 WX_NOT_CONFIGURED
+    app-id: ${WX_APP_ID:}
+    app-secret: ${WX_APP_SECRET:}
   jwt:
     # HS256 密钥,至少 32 字节(256 bit)。生产环境必须改、必须从环境变量注入
     secret: ${JWT_SECRET:dev-secret-please-change-me-to-a-strong-random-string-32bytes-min}

@@ -12,6 +12,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByUsername(String username);
 
+    /** 按微信 openid 查找已绑定微信的账号 */
+    Optional<User> findByWxOpenid(String wxOpenid);
+
+    boolean existsByWxOpenid(String wxOpenid);
+
     long countByRole(Role role);
 
     /** 统计指定角色下、排除某个 id 的用户数。用于"最后一个 ADMIN"边界检查。 */
