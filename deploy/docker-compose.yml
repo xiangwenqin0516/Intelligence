@@ -1,99 +1,74 @@
-# 百宝箱 - 完整部署：MySQL + 后端 + 前端
-# 用法：
-#   1. cp .env.example .env  并填入实际值（特别是 VAULT_MASTER_KEY 和 JWT_SECRET）
-#   2. docker compose up -d --build
+# Treasure Box - NAS deployment using LOCAL images only
+# 已确认本地有的镜像（NAS 上跑过 docker images）：
+#   tomcat:9.0.105-jdk17-corretto   后端（Tomcat 9 + JDK 17 + Amazon Corretto）
+#   nginx:latest                    前端
+#   mysql:8.0                       已单独运行，本 compose 不管理
 #
-# 注意：build context 用了相对路径，期望以下目录结构：
-#   /path/to/
-#     Intelligence/         ← 后端
-#     IntelligencePortal/   ← 前端
-#   docker-compose.yml
-#   .env
+# 重要：VAULT_MASTER_KEY 必须和本地 .env 一致，否则旧数据无法解密
+# 重要：JWT_SECRET 必须和本地一致，否则已有 token 失效（不影响数据）
 
 services:
-  mysql:
-    image: mysql:8.0
-    container_name: treasure-mysql
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: dev_db
-      MYSQL_USER: dev
-      MYSQL_PASSWORD: ${DB_PASSWORD}
-    ports:
-      - "3306:3306"
-    volumes:
-      - mysql_data:/var/lib/mysql
-    command:
-      --character-set-server=utf8mb4
-      --collation-server=utf8mb4_unicode_ci
-      --default-authentication-plugin=mysql_native_password
-      --max_connections=200
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    networks:
-      - treasure-net
-
   backend:
-    build:
-      context: ..          # Intelligence 目录
-      dockerfile: Dockerfile
-    image: treasure-backend:latest
+    image: tomcat:9.0.105-jdk17-corretto
     container_name: treasure-backend
     restart: unless-stopped
-    depends_on:
-      mysql:
-        condition: service_healthy
+    network_mode: host
+    # Tomcat 镜像默认 workdir 是 /usr/local/tomcat，把 jar 放这里
+    volumes:
+      - ./app.jar:/usr/local/tomcat/app.jar:ro
+    # 覆盖 Tomcat 默认的 catalina.sh，直接跑 Spring Boot fat jar
+    # Spring Boot 自带内嵌 Tomcat，不需要外部 Tomcat
+    entrypoint: ["java", "-jar", "/usr/local/tomcat/app.jar"]
+    working_dir: /usr/local/tomcat
     environment:
-      # DB 用容器名（同一个 docker network）
-      DB_HOST: mysql
-      DB_PORT: 3306
-      DB_NAME: dev_db
-      DB_USER: dev
-      DB_PASSWORD: ${DB_PASSWORD}
-      # JWT
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
-      # Vault 主密钥
-      VAULT_MASTER_KEY: ${VAULT_MASTER_KEY}
-      SERVER_PORT: 8080
-      # CORS：生产是同源（nginx 代理），不需要跨域，留空即可
-      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-}
-      # P8: MiniMax LLM（OpenAI 兼容）—— 不配就关闭 LLM，自动走正则
-      MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
-      MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-https://api.minimaxi.com/v1}
-      MINIMAX_MODEL: ${MINIMAX_MODEL:-MiniMax-M3}
-      LLM_ENABLED: ${LLM_ENABLED:-false}
-      # 时区
-      TZ: Asia/Shanghai
-    expose:
-      - "8080"
-    networks:
-      - treasure-net
+      # ===== Database: NAS MySQL =====
+      # 敏感值一律走 ${VAR} 插值，从同目录的 .env 读取（.env 已被 .gitignore 忽略）
+      DB_HOST: "${DB_HOST:-192.168.31.215}"
+      DB_PORT: "${DB_PORT:-3306}"
+      DB_NAME: "${DB_NAME:-dev_db}"
+      DB_USER: "${DB_USER:-dev}"
+      DB_PASSWORD: "${DB_PASSWORD}"
+      # ===== JWT（必须和本地一致，否则已有 token 失效）=====
+      JWT_SECRET: "${JWT_SECRET}"
+      JWT_EXPIRATION_MS: "86400000"
+      # ===== Vault AES-256（必须和本地一致，否则旧数据无法解密）=====
+      VAULT_MASTER_KEY: "${VAULT_MASTER_KEY}"
+      SERVER_PORT: "8080"
+      # ===== CORS =====
+      # 前端在 http://192.168.31.215:8888，需要加进白名单
+      # 多 origin 用英文逗号分隔；如果用 https 或换端口，也要更新这里
+      APP_CORS_ALLOWED_ORIGINS: "${APP_CORS_ALLOWED_ORIGINS:-http://192.168.31.215:8888}"
+      # ===== LLM（默认关闭，避免泄露本地 key）=====
+      MINIMAX_API_KEY: "${MINIMAX_API_KEY:-}"
+      MINIMAX_BASE_URL: "https://api.minimaxi.com/v1"
+      MINIMAX_MODEL: "MINIMAX-M3"
+      LLM_ENABLED: "false"
+      # ===== Timezone =====
+      TZ: "Asia/Shanghai"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
   frontend:
-    build:
-      context: ../IntelligencePortal
-      dockerfile: Dockerfile
-      args:
-        VITE_API_BASE_URL: /api
-    image: treasure-frontend:latest
+    image: nginx:latest
     container_name: treasure-frontend
     restart: unless-stopped
+    network_mode: host
     depends_on:
-      - backend
-    ports:
-      - "80:80"            # 暴露 80 端口给浏览器
-    networks:
-      - treasure-net
-
-networks:
-  treasure-net:
-    driver: bridge
-
-volumes:
-  mysql_data:
-    driver: local
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./dist:/tmp/dist-src:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8888/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    # 绕开 SMB/ACL 权限问题：root 身份复制到容器可写位置，再 chmod 开放读权限
+    # bind mount 透传的 base 权限是 770（nginx worker UID 101 读不到），chmod 后所有用户可读
+    entrypoint: ["/bin/sh", "-c", "rm -rf /usr/share/nginx/html/* && cp -r /tmp/dist-src/. /usr/share/nginx/html/ && chmod -R a+rX /usr/share/nginx/html && exec nginx -g 'daemon off;'"]

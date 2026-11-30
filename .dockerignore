@@ -1,0 +1,14 @@
+target/
+.git/
+.gitattributes
+.editorconfig
+.idea/
+.vscode/
+.mvn/
+*.iml
+*.md
+README.md
+docs/
+deploy/
+.dockerignore
+Dockerfile

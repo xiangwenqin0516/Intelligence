@@ -11,6 +11,12 @@ target/
 .env.production
 .env.staging
 
+# 构建产物 / 打包中间文件
+deploy/jre-pkg/
+deploy/*.jar
+deploy/app.jar
+deploy/dist/
+
 ### STS ###
 .apt_generated
 .classpath

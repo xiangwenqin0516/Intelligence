@@ -1,0 +1,150 @@
+# 百宝箱 - NAS 部署指南
+
+## 部署目标
+
+- **NAS**：绿联 4800Plus（192.168.31.215）
+- **后端**：Spring Boot 4.1.1 + Java 17，监听 8080
+- **前端**：React + Vite 构建的静态文件，由 nginx 容器服务（80 端口）
+- **数据库**：复用 NAS 上已有的 MySQL 容器（`192.168.31.215:3306`，库 `dev_db`）
+- **网络**：浏览器打开 `http://192.168.31.215` 直接访问
+
+## 部署方式
+
+### 方式 A：一键脚本（推荐，本地 Windows）
+
+**前置条件**：
+- 绿联 NAS 控制台 → 文件管理 → 共享文件夹 → SMB 共享已启用
+- 共享里创建一个 `treasure` 子目录（路径举例：`/volume1/docker/treasure`）
+- 在 Windows 资源管理器能访问 `\\192.168.31.215\docker\treasure`
+
+**执行**（PowerShell）：
+```powershell
+cd D:\Code\GitCode\Intelligence
+powershell -ExecutionPolicy Bypass -File .\deploy\deploy-to-nas.ps1
+```
+
+脚本会自动：
+1. 编译后端 jar（首次 3-5 分钟）
+2. 构建前端 dist
+3. 准备部署包到 `C:\Users\xxx84\AppData\Local\Temp\treasure-deploy\`
+4. 用 robocopy 同步到 NAS 的 `\\192.168.31.215\docker\treasure\`
+5. 打印 NAS 上启动的指令
+
+**然后** SSH 到 NAS：
+```bash
+ssh 192.168.31.215  # 用绿联 NAS 用户名
+cd /volume1/docker/treasure
+docker compose up -d --build
+docker compose logs -f
+```
+
+### 方式 B：绿联 NAS 控制台（无 SSH）
+
+1. **绿联云 → Docker → Compose → 新建**
+2. 路径选择 `/volume1/docker/treasure`
+3. 上传 `docker-compose.yml` + `.env`
+4. 启动
+
+### 方式 C：完全手动（不推荐）
+
+不用脚本，手动 build → scp → docker compose。
+
+## 部署包结构
+
+部署到 NAS 后目录结构：
+
+```
+treasure/
+├── app.jar                          # 后端 jar (135MB)
+├── dist/                            # 前端构建产物
+│   ├── index.html
+│   └── assets/
+├── Dockerfile.backend               # 后端 Docker 镜像构建
+├── Dockerfile.frontend              # 前端 Docker 镜像构建
+├── nginx.conf                       # 前端 nginx 配置
+├── docker-compose.yml               # 编排
+└── .env                             # 环境变量
+```
+
+`docker-compose.yml` 用 `network_mode: host` 让两个容器**直接用 NAS 的网络栈**，无需端口映射：
+- backend 容器监听 8080
+- frontend 容器监听 80
+- 直接访问 NAS 宿主机 IP `192.168.31.215` 即可
+
+## 关键配置项（`.env`）
+
+```bash
+# ===== 数据库：连 NAS 上已有的 MySQL =====
+DB_HOST=192.168.31.215
+DB_PORT=3306
+DB_NAME=dev_db
+DB_USER=dev
+DB_PASSWORD=<你在 dev_db 库用的密码，见 deploy/.env>
+
+# ===== JWT 签名密钥（HS256，至少 32 字节）=====
+JWT_SECRET=<随机生成>
+
+# ===== Vault AES-256 主密钥（Base64 编码的 32 字节）=====
+# ⚠️ 一定要和本地 .env 里的保持一致！否则所有已加密的密码全废
+VAULT_MASTER_KEY=<从本地 .env 复制>
+```
+
+**生成随机密钥**（PowerShell）：
+```powershell
+# JWT_SECRET
+[Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))
+
+# VAULT_MASTER_KEY
+[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Maximum 256 }))
+```
+
+**关键**：**`VAULT_MASTER_KEY` 必须和你本地 `.env` 里的一模一样**。改了的话，之前 dev_db 库里的加密数据全废。
+
+## 第一次部署（全新 NAS）
+
+如果你的 NAS 还没装 MySQL：可以选方式 B 启用"完整部署"（含 MySQL 容器），参见 `docker-compose.full.yml`（未提供，需要时复制 docker-compose.yml 加 mysql service 即可）。
+
+## 访问入口
+
+部署完成后：
+- **前端**：浏览器打开 `http://192.168.31.215`
+- **后端 API 直连**：`http://192.168.31.215:8080/api/...`（调试时用）
+- **绿联 NAS 控制台**：`https://192.168.31.215:4443/` 或 `https://find.ugoslink.com/`
+- **登录账号**：用你本地 dev_db 库里的用户，例如 `xiangwenqin / Xiangwen@123`
+
+## 升级流程
+
+代码改了之后：
+1. 重新跑 `deploy-to-nas.ps1`（会重新 build + 覆盖 NAS 文件）
+2. 在 NAS 上 `cd /volume1/docker/treasure && docker compose up -d --build`
+3. 看日志 `docker compose logs -f treasure-backend`
+
+## 常见问题
+
+**Q: 浏览器访问 502？**
+A: backend 没起来。看 `docker compose logs treasure-backend`，大概率是数据库连不上（DB_HOST 错了）。
+
+**Q: 跨域报错？**
+A: `.env` 里 `APP_CORS_ALLOWED_ORIGINS` 留空（同源部署）或者填具体域名。
+
+**Q: 登录后看不到数据？**
+A: 检查 `.env` 里 `DB_PASSWORD` 是否和 dev_db 库匹配。
+
+**Q: 怎么进入 NAS 容器调试？**
+A: 绿联云 → Docker → 容器 → 选 treasure-backend → "终端"按钮（web shell）。
+
+**Q: 想换端口？**
+A: 改 nginx.conf 里 `listen 80` 改成 8080 之类 + 同步改 .env 里的 APP_CORS_ALLOWED_ORIGINS。
+
+**Q: 想加 HTTPS？**
+A: 部署一个 nginx 反向代理容器，配置 SSL 证书，把 443 转 80。绿联 NAS 自带"反向代理"应用也能做。
+
+## 数据备份
+
+定期备份 MySQL（dev_db 库）：
+```bash
+# 在 NAS 上
+docker exec treasure-mysql sh -c 'exec mysqldump dev_db -uroot -p"$MYSQL_ROOT_PASSWORD"' > backup-$(date +%Y%m%d).sql
+```
+
+绿联 NAS 也支持"计划任务"自动备份 Docker 卷。
