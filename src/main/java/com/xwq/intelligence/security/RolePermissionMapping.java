@@ -12,7 +12,7 @@ import java.util.Set;
  * <p>注意:<b>没有 VAULT_*_ALL</b>,保管箱数据永远按用户隔离。</p>
  *
  * <p>修正 #11:采用"权限继承 + 增量"两层结构 — 角色可以指定 parent 角色,
- * 自动继承其权限,避免重复声明。未来新增角色(如 AUDITOR 只读权限)更易扩展。</p>
+ * 自动继承其权限,避免重复声明。未来新增角色只读权限时更易扩展。</p>
  */
 public final class RolePermissionMapping {
 

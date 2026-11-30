@@ -35,6 +35,11 @@ public final class ErrorCode {
     public static final int CANNOT_DEMOTE_LAST_ADMIN = 1009;
     public static final int CANNOT_DELETE_SELF = 1010;
 
+    // 微信登录 1030+
+    public static final int WX_NOT_CONFIGURED = 1030;
+    public static final int WX_CODE_INVALID = 1031;
+    public static final int WX_ALREADY_BOUND = 1032;
+
     // 保管箱 1100+
     public static final int VAULT_NOT_FOUND = 1101;
     public static final int VAULT_ACCESS_DENIED = 1102;
