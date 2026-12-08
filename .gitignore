@@ -16,6 +16,8 @@ deploy/jre-pkg/
 deploy/*.jar
 deploy/app.jar
 deploy/dist/
+# 拖拽部署包（含真实 .env，禁止入库）
+deploy/nas-pkg/
 
 ### STS ###
 .apt_generated
