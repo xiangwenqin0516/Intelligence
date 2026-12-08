@@ -43,6 +43,10 @@ services:
       MINIMAX_BASE_URL: "https://api.minimaxi.com/v1"
       MINIMAX_MODEL: "MINIMAX-M3"
       LLM_ENABLED: "false"
+      # ===== 微信小程序登录（AppID / AppSecret）=====
+      # 不配置时 /api/auth/wx-login 返回 WX_NOT_CONFIGURED，只能用账号密码登录
+      WX_APP_ID: "${WX_APP_ID:-}"
+      WX_APP_SECRET: "${WX_APP_SECRET:-}"
       # ===== Timezone =====
       TZ: "Asia/Shanghai"
     healthcheck:
