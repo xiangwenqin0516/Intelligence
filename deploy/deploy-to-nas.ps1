@@ -119,7 +119,8 @@ Ok "Frontend dist copied"
 
 Copy-Item "Dockerfile" -Destination (Join-Path $deployDir "Dockerfile.backend") -Force
 Copy-Item "..\IntelligencePortal\Dockerfile" -Destination (Join-Path $deployDir "Dockerfile.frontend") -Force
-Copy-Item "..\IntelligencePortal\nginx.conf" -Destination (Join-Path $deployDir "nginx.conf") -Force
+Copy-Item "deploy\nginx.conf" -Destination (Join-Path $deployDir "nginx.conf") -Force
+Ok "nginx.conf copied (authoritative NAS config: listen 8888 + 8443, host-network proxy to 127.0.0.1:8080)"
 Copy-Item "deploy\docker-compose.yml" -Destination (Join-Path $deployDir "docker-compose.yml") -Force
 if (Test-Path "deploy\.env") {
     Copy-Item "deploy\.env" -Destination (Join-Path $deployDir ".env") -Force
