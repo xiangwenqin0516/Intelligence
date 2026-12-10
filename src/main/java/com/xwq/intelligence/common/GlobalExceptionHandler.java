@@ -4,10 +4,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -21,6 +23,8 @@ import java.util.Map;
  * <ul>
  *   <li>BusinessException  → 业务错误(按业务码返回;同步在响应头 {@code X-Biz-Code} 透出)</li>
  *   <li>MethodArgumentNotValidException → 入参校验失败 → 400 + 字段错误</li>
+ *   <li>HttpMessageNotReadableException → 请求体畸形 → 400</li>
+ *   <li>HttpRequestMethodNotSupportedException → 方法不支持 → 405</li>
  *   <li>AuthenticationException → 401</li>
  *   <li>AccessDeniedException → 403</li>
  *   <li>其他 → 500,记录日志但不返回堆栈</li>
@@ -79,6 +83,31 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.NOT_FOUND))
             .body(ApiResponse.error(ErrorCode.NOT_FOUND, "Not found"));
+    }
+
+    /**
+     * 请求体解析失败（JSON 畸形、类型不匹配等）→ 400。
+     * <p>不处理的话会掉进兜底的 {@code Exception} 分支变成 500，把客户端的参数错误
+     * 伪装成服务端故障，排查时极具误导性。</p>
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnreadable(HttpMessageNotReadableException e) {
+        log.warn("Unreadable request body: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
+            .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Malformed request body"));
+    }
+
+    /**
+     * HTTP 方法不支持（例如对只接受 POST 的接口发 GET）→ 405。
+     * <p>同样不能落到兜底的 500 分支。</p>
+     */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
+        log.warn("Method not supported: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
+            .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Method not allowed"));
     }
 
     @ExceptionHandler(Exception.class)
