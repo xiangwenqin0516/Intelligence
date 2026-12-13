@@ -18,6 +18,9 @@ deploy/app.jar
 deploy/dist/
 # 拖拽部署包（含真实 .env，禁止入库）
 deploy/nas-pkg/
+# Python 字节码缓存
+__pycache__/
+*.pyc
 
 ### STS ###
 .apt_generated

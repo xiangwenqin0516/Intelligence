@@ -24,7 +24,13 @@ public final class RolePermissionMapping {
         "USER_UPDATE_OWN",
         "VAULT_APP_CRUD_OWN",
         "VAULT_ITEM_CRUD_OWN",
-        "VAULT_ITEM_REVEAL_OWN"
+        "VAULT_ITEM_REVEAL_OWN",
+        // 记账本：与保管箱一致，不设 *_ALL，账本数据永远按 user_id 隔离
+        "LEDGER_ACCOUNT_CRUD_OWN",
+        "LEDGER_CATEGORY_CRUD_OWN",
+        "LEDGER_ENTRY_CRUD_OWN",
+        "LEDGER_BUDGET_CRUD_OWN",
+        "LEDGER_STATS_OWN"
     );
 
     /** ADMIN 角色在 USER 基础上增量加的权限。 */

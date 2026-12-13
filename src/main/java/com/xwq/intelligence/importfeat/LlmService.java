@@ -2,6 +2,8 @@ package com.xwq.intelligence.importfeat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.xwq.intelligence.common.BusinessException;
+import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.importfeat.dto.ImportCandidate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
@@ -9,6 +11,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +20,9 @@ import java.util.List;
  * LLM 服务：把用户粘贴的纯文本（手机备忘录、应用设置邮件、便签等）结构化成 ImportCandidate 列表。
  * <p>通过 Spring AI 的 ChatModel 调用 MiniMax（OpenAI 兼容端点）。</p>
  * <p>关闭 LLM 时（app.import.llm.enabled=false 或没配 API key）返回空列表，由调用方走正则兜底。</p>
+ * <p><b>模型调用失败时会抛 {@link BusinessException}</b>，而不是静默返回空列表 ——
+ * 否则调用方会退到正则兜底，最终给用户一个「没有识别到账号密码」的误导性提示，
+ * 把真正的错误（API key 无效、额度耗尽、超时…）藏起来。</p>
  */
 @Slf4j
 @Service
@@ -58,7 +64,8 @@ public class LlmService {
      * <p>输入文本可以是：用户直接粘贴的备忘录、从应用设置邮件复制的、便签内容等。</p>
      * @param text 原始文本
      * @param source 来源标识（用于日志和前端展示，例："小米备忘录 2024-01-15"）
-     * @return 候选列表，解析失败返回空列表
+     * @return 候选列表；LLM 正常返回但没解析出内容时返回空列表
+     * @throws BusinessException 模型调用失败（code=LLM_CALL_FAILED），message 里带模型返回的原始错误信息
      */
     public List<ImportCandidate> extractCredentials(String text, String source) {
         if (!enabled) {
@@ -96,13 +103,147 @@ public class LlmService {
 
         try {
             ChatResponse response = chatModel.call(new Prompt(systemPrompt + "\n\n" + userPrompt));
-            String content = response.getResult().getOutput().getText();
+            String content = readText(response);
+
+            // MiniMax 有时用 HTTP 200 + base_resp.status_code 表达失败，这里单独识别
+            String embedded = detectErrorInContent(content);
+            if (embedded != null) {
+                log.warn("LLM 返回错误内容: {}", embedded);
+                throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + embedded);
+            }
+
             log.debug("LLM 返回: {}", content);
             return parseCandidates(content, source);
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
-            log.warn("LLM 调用失败: {}", e.getMessage());
-            return List.of();
+            String detail = extractModelError(e);
+            log.warn("LLM 调用失败: {}", detail, e);
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + detail, e);
         }
+    }
+
+    /**
+     * 取模型输出文本；取不到视为模型调用失败。
+     */
+    private String readText(ChatResponse response) {
+        if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：模型没有返回内容");
+        }
+        String text = response.getResult().getOutput().getText();
+        if (text == null || text.isBlank()) {
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：模型返回了空内容");
+        }
+        return text;
+    }
+
+    /**
+     * 识别「HTTP 200 但内容是错误体」的情况。
+     * <p>MiniMax 的 OpenAI 兼容端点在部分错误下会返回 200 + {@code base_resp.status_code != 0}，
+     * 这种响应会被 Spring AI 当成正常回答传下来，必须在这里拦掉。</p>
+     */
+    private String detectErrorInContent(String content) {
+        if (content == null) return null;
+        String trimmed = content.trim();
+        if (!trimmed.startsWith("{")) return null;
+        try {
+            JsonNode node = MAPPER.readTree(trimmed);
+            if (!node.isObject()) return null;
+            if (!node.has("error") && !node.has("base_resp")) return null;
+            return readErrorMessage(node);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 从异常里提取模型返回的错误信息。
+     * <p>优先从 HTTP 响应体里取 {@code error.message} / {@code base_resp.status_msg}，
+     * 取不到再用异常本身的 message。</p>
+     */
+    private String extractModelError(Throwable e) {
+        String fallback = null;
+        Throwable t = e;
+        while (t != null) {
+            // Spring 的 HTTP 异常里带着原始响应体，这是最可靠的错误来源
+            if (t instanceof RestClientResponseException http) {
+                String fromBody = extractFromJsonBody(http.getResponseBodyAsString());
+                if (fromBody != null) return fromBody;
+            }
+
+            String raw = t.getMessage();
+            if (raw != null && !raw.isBlank()) {
+                String fromMessage = extractFromJsonBody(raw);
+                if (fromMessage != null) return fromMessage;
+                if (fallback == null) fallback = raw;
+            } else if (fallback == null) {
+                fallback = t.getClass().getSimpleName();
+            }
+
+            Throwable cause = t.getCause();
+            if (cause == null || cause == t) break;
+            t = cause;
+        }
+        return fallback != null ? fallback : e.getClass().getSimpleName();
+    }
+
+    /**
+     * 从一段文本里抠出 JSON 响应体并解析错误信息。
+     */
+    private String extractFromJsonBody(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        int start = raw.indexOf('{');
+        int end = raw.lastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+        try {
+            JsonNode node = MAPPER.readTree(raw.substring(start, end + 1));
+            return readErrorMessage(node);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 读取错误信息，兼容两种格式：
+     * <ul>
+     *   <li>OpenAI 兼容：{@code {"type":"error","error":{"type":"authorized_error","message":"invalid api key (2049)","http_code":"401"}}}</li>
+     *   <li>MiniMax：{@code {"base_resp":{"status_code":2049,"status_msg":"..."}}}</li>
+     * </ul>
+     */
+    private String readErrorMessage(JsonNode node) {
+        if (node == null || !node.isObject()) return null;
+
+        JsonNode err = node.get("error");
+        if (err != null && err.isObject()) {
+            String msg = textOrNull(err.get("message"));
+            if (msg == null || msg.isBlank()) msg = textOrNull(err.get("type"));
+            if (msg != null && !msg.isBlank()) {
+                String code = textOrNull(err.get("http_code"));
+                return (code == null || code.isBlank()) ? msg : msg + "（HTTP " + code + "）";
+            }
+        }
+
+        JsonNode base = node.get("base_resp");
+        if (base != null && base.isObject()) {
+            String msg = textOrNull(base.get("status_msg"));
+            String code = textOrNull(base.get("status_code"));
+            if (msg != null && !msg.isBlank()) {
+                return (code == null || code.isBlank()) ? msg : msg + "（" + code + "）";
+            }
+        }
+
+        String msg = textOrNull(node.get("message"));
+        if (msg != null && !msg.isBlank()) return msg;
+        String msg2 = textOrNull(node.get("msg"));
+        if (msg2 != null && !msg2.isBlank()) return msg2;
+        return null;
+    }
+
+    /** 取文本节点的值，取不到返回 null（区别于 {@link #textOrEmpty} 的空串）。 */
+    private static String textOrNull(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) return null;
+        String s = node.asText();
+        return s == null ? null : s.trim();
     }
 
     /**

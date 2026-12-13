@@ -1,6 +1,7 @@
 package com.xwq.intelligence.common;
 
 import com.xwq.intelligence.expense.ExpenseCategoryService;
+import com.xwq.intelligence.ledger.LedgerSeederService;
 import com.xwq.intelligence.user.User;
 import com.xwq.intelligence.user.UserRepository;
 import com.xwq.intelligence.user.group.UserGroup;
@@ -28,13 +29,16 @@ public class DataSeeder implements CommandLineRunner {
     private final UserGroupRepository groupRepository;
     private final UserRepository userRepository;
     private final ExpenseCategoryService expenseCategoryService;
+    private final LedgerSeederService ledgerSeederService;
 
     public DataSeeder(UserGroupRepository groupRepository,
                       UserRepository userRepository,
-                      ExpenseCategoryService expenseCategoryService) {
+                      ExpenseCategoryService expenseCategoryService,
+                      LedgerSeederService ledgerSeederService) {
         this.groupRepository = groupRepository;
         this.userRepository = userRepository;
         this.expenseCategoryService = expenseCategoryService;
+        this.ledgerSeederService = ledgerSeederService;
     }
 
     @Override
@@ -42,6 +46,7 @@ public class DataSeeder implements CommandLineRunner {
     public void run(String... args) {
         seedDefaultGroups();
         seedExpenseCategories();
+        seedLedgerPresets();
     }
 
     private void seedDefaultGroups() {
@@ -82,6 +87,17 @@ public class DataSeeder implements CommandLineRunner {
         List<User> users = userRepository.findAll();
         for (User u : users) {
             expenseCategoryService.seedPresetsForUser(u.getId());
+        }
+    }
+
+    /**
+     * 给每个用户预置记账本的 4 个系统账户 + 20 个系统类别。
+     * 已有则跳过（幂等）。这是 common 包对 ledger 包唯一的依赖点，方向为 common → ledger。
+     */
+    private void seedLedgerPresets() {
+        List<User> users = userRepository.findAll();
+        for (User u : users) {
+            ledgerSeederService.seedPresetsForUser(u.getId());
         }
     }
 }

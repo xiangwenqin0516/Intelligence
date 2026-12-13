@@ -3,6 +3,7 @@ package com.xwq.intelligence.user;
 import com.xwq.intelligence.common.ApiResponse;
 import com.xwq.intelligence.security.UserPrincipal;
 import com.xwq.intelligence.user.dto.CreateUserRequest;
+import com.xwq.intelligence.user.dto.ResetPasswordRequest;
 import com.xwq.intelligence.user.dto.UpdateUserRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
 import jakarta.validation.Valid;
@@ -79,5 +80,18 @@ public class UserController {
     @PreAuthorize("hasAuthority('USER_UNLOCK')")
     public ApiResponse<UserDTO> unlock(@PathVariable Long id) {
         return ApiResponse.ok(userService.unlock(id));
+    }
+
+    /**
+     * 管理员重置用户密码（不需要旧密码）。
+     * <p>权限沿用 {@code USER_UPDATE_ALL}：能改别人资料就能重置别人密码。
+     * 允许重置自己，用于 ADMIN 忘记密码时自救。</p>
+     */
+    @PostMapping("/{id}/reset-password")
+    @PreAuthorize("hasAuthority('USER_UPDATE_ALL')")
+    public ApiResponse<Void> resetPassword(@PathVariable Long id,
+                                           @Valid @RequestBody ResetPasswordRequest req) {
+        userService.resetPassword(id, req.newPassword());
+        return ApiResponse.ok();
     }
 }

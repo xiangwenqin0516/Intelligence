@@ -43,4 +43,20 @@ public final class ErrorCode {
     // 保管箱 1100+
     public static final int VAULT_NOT_FOUND = 1101;
     public static final int VAULT_ACCESS_DENIED = 1102;
+
+    // 粘贴导入 / LLM 1200+
+    /** 模型调用失败（鉴权失败、额度不足、超时等），message 里带模型返回的原始错误信息 */
+    public static final int LLM_CALL_FAILED = 1201;
+
+    // 记账本 1300+
+    public static final int LEDGER_CATEGORY_NOT_FOUND = 1301;
+    public static final int LEDGER_CATEGORY_HAS_ENTRIES = 1302;
+    public static final int LEDGER_ACCOUNT_NOT_FOUND = 1303;
+    public static final int LEDGER_ACCOUNT_HAS_ENTRIES = 1304;
+    public static final int LEDGER_TYPE_MISMATCH = 1305;
+    public static final int LEDGER_TRANSFER_TARGET_REQUIRED = 1306;
+    public static final int LEDGER_TRANSFER_SAME_ACCOUNT = 1307;
+    public static final int LEDGER_INSUFFICIENT_BALANCE = 1308;
+    public static final int LEDGER_BUDGET_NOT_FOUND = 1309;
+    public static final int LEDGER_ENTRY_NOT_FOUND = 1310;
 }

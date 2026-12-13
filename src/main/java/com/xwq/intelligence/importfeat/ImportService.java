@@ -58,9 +58,12 @@ public class ImportService {
     }
 
     /**
-     * 公共文本解析：优先 LLM，失败/未配走正则。
+     * 公共文本解析：优先 LLM，LLM 没产出时走正则。
+     * <p><b>LLM 调用失败（模型报错）不会退化到正则</b>——那种情况直接把模型返回的错误信息
+     * 抛给调用方，否则用户只会看到一个和真实原因无关的「没有识别到账号密码」。</p>
      */
     private List<ImportCandidate> parseText(String text, String source) {
+        // LLM 未启用时返回空列表；模型报错时抛 BusinessException（带原始错误信息）
         List<ImportCandidate> candidates = llmService.extractCredentials(text, source);
         String parseMethod = "llm";
 

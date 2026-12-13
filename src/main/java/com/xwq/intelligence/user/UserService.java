@@ -106,6 +106,21 @@ public class UserService {
         return UserDTO.from(userRepository.save(user));
     }
 
+    /**
+     * 管理员重置指定用户的密码（不需要旧密码）。
+     * <p>允许重置自己：系统只有一个 ADMIN 时，管理员忘了密码只能靠这条路径自救，
+     * 所以这里刻意不做 {@code ensureNotSelf} 检查。</p>
+     * <p>顺带解除登录失败锁定，否则用户拿到新密码仍可能因 lockedUntil 被拒。</p>
+     */
+    @Transactional
+    public void resetPassword(Long id, String newPassword) {
+        User user = userRepository.findById(id).orElseThrow(notFound());
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.setFailedAttempts(0);
+        user.setLockedUntil(null);
+        userRepository.save(user);
+    }
+
     private void ensureNotSelf(Long targetId, Long currentId, String action) {
         if (targetId.equals(currentId)) {
             throw new BusinessException(ErrorCode.CANNOT_DELETE_SELF,

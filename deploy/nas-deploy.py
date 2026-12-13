@@ -123,6 +123,12 @@ class OpenCli(object):
     def create_dir(self, path):
         return self.call(FILE_SOCK, "ugidl.filesystem.Filesystem/CreateDir", fs(1, path))
 
+    def create_file(self, path):
+        """Create an empty file.  A *new* path must exist before WriteFile accepts it
+        (otherwise it answers "Path does not exist").  Calling it on an existing file is
+        harmless: WriteFile afterwards overwrites the whole content anyway."""
+        return self.call(FILE_SOCK, "ugidl.filesystem.Filesystem/CreateFile", fs(1, path))
+
     # -- Docker -----------------------------------------------------------
     def containers(self):
         st, raw = self.call(DOCK_SOCK, "docker.Docker/ContainerList", b"", timeout=60)
@@ -314,6 +320,7 @@ def main():
         remote = args.remote.rstrip("/") + "/" + rel
         parent = remote.rsplit("/", 1)[0]
         cli.create_dir(parent)
+        cli.create_file(remote)
         ok = upload(cli, local, remote) and ok
 
     if jar_items and not args.no_restart:
@@ -323,12 +330,14 @@ def main():
         print("  StopContainer -> HTTP %s" % st)
         time.sleep(3)
         for local, rel in jar_items:
+            cli.create_file(args.remote.rstrip("/") + "/" + rel)
             ok = upload(cli, local, args.remote.rstrip("/") + "/" + rel) and ok
         print("- starting %s" % args.backend)
         st, b = cli.container_action("StartContainer", backend_id)
         print("  StartContainer -> HTTP %s" % st)
     else:
         for local, rel in jar_items:
+            cli.create_file(args.remote.rstrip("/") + "/" + rel)
             ok = upload(cli, local, args.remote.rstrip("/") + "/" + rel) and ok
 
     if not args.no_restart and frontend_id:
