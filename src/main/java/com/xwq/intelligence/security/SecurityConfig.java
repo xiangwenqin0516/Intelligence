@@ -47,6 +47,25 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:4173}")
     private String allowedOrigins;
 
+    /**
+     * 以下 4 项原先写死在代码里、yml 里那段同名配置是死配置（L1）。
+     * 现在统一从 application.yml 读（均为逗号分隔字符串，与 @Value 绑定方式一致）。
+     */
+    @Value("${app.cors.allowed-methods:GET,POST,PUT,DELETE,PATCH,OPTIONS}")
+    private String allowedMethods;
+
+    @Value("${app.cors.allowed-headers:*}")
+    private String allowedHeaders;
+
+    @Value("${app.cors.exposed-headers:Authorization}")
+    private String exposedHeaders;
+
+    @Value("${app.cors.allow-credentials:false}")
+    private boolean allowCredentials;
+
+    @Value("${app.cors.max-age:3600}")
+    private long maxAge;
+
     public SecurityConfig(JwtAuthFilter jwtAuthFilter, ObjectMapper objectMapper) {
         this.jwtAuthFilter = jwtAuthFilter;
         this.objectMapper = objectMapper;
@@ -118,14 +137,22 @@ public class SecurityConfig {
             ? List.of()
             : List.of(allowedOrigins.split("\\s*,\\s*"));
         cfg.setAllowedOrigins(origins);
-        cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
-        cfg.setAllowedHeaders(List.of("*"));
-        cfg.setExposedHeaders(List.of("Authorization"));
-        cfg.setAllowCredentials(false);
-        cfg.setMaxAge(3600L);
+        cfg.setAllowedMethods(splitCsv(allowedMethods, List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")));
+        cfg.setAllowedHeaders(splitCsv(allowedHeaders, List.of("*")));
+        cfg.setExposedHeaders(splitCsv(exposedHeaders, List.of("Authorization")));
+        cfg.setAllowCredentials(allowCredentials);
+        cfg.setMaxAge(maxAge);
         UrlBasedCorsConfigurationSource src = new UrlBasedCorsConfigurationSource();
         src.registerCorsConfiguration("/**", cfg);
         return src;
+    }
+
+    /** 逗号分隔字符串 → 列表；空值回退默认值（避免 yml 留空导致配置全部失效）。 */
+    private static List<String> splitCsv(String raw, List<String> fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        return List.of(raw.split("\\s*,\\s*"));
     }
 
     @Bean

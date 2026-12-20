@@ -6,19 +6,13 @@ import com.xwq.intelligence.importfeat.dto.ImportCandidate;
 import com.xwq.intelligence.importfeat.dto.ImportCommitRequest;
 import com.xwq.intelligence.importfeat.dto.ImportCommitResponse;
 import com.xwq.intelligence.importfeat.dto.ImportUploadResponse;
-import com.xwq.intelligence.vault.VaultApp;
-import com.xwq.intelligence.vault.VaultAppRepository;
-import com.xwq.intelligence.vault.VaultItemService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * 粘贴导入业务：用户粘贴纯文本（手机备忘录、应用设置邮件、便签等）
@@ -31,8 +25,7 @@ public class ImportService {
 
     private final LlmService llmService;
     private final RegexParser regexParser;
-    private final VaultAppRepository appRepository;
-    private final VaultItemService vaultItemService;
+    private final ImportItemWriter itemWriter;
 
     @Value("${app.import.max-text-length-kb:64}")
     private int maxTextLengthKb;
@@ -87,60 +80,42 @@ public class ImportService {
 
     /**
      * 用户确认后，把选中的条目写入 vault。
+     *
+     * <p>M1: 刻意<b>不加</b> {@code @Transactional} —— 逐条落库交给 {@link ImportItemWriter}
+     * （每条一个独立事务）。原先整体一个事务时，某条失败会经代理把外层事务标记成
+     * rollback-only，外层 catch 住也会在提交时抛 UnexpectedRollbackException，
+     * 导致整批 500 回滚，与返回的 imported/skipped 统计自相矛盾。</p>
      */
-    @Transactional
     public ImportCommitResponse commit(Long userId, ImportCommitRequest request) {
         int imported = 0;
         int skipped = 0;
         List<String> newApps = new ArrayList<>();
         List<String> skippedReasons = new ArrayList<>();
 
-        Set<String> processedApps = new HashSet<>();
-
         for (ImportCommitRequest.Item item : request.items()) {
+            if ((item.username() == null || item.username().isBlank())
+                && (item.password() == null || item.password().isBlank())) {
+                skipped++;
+                skippedReasons.add("用户名和密码都为空，已跳过");
+                continue;
+            }
+
+            String appName = (item.appName() == null || item.appName().isBlank())
+                ? "未识别" : item.appName().trim();
+
             try {
-                if ((item.username() == null || item.username().isBlank())
-                    && (item.password() == null || item.password().isBlank())) {
-                    skipped++;
-                    skippedReasons.add("用户名和密码都为空，已跳过");
-                    continue;
+                ImportItemWriter.Result result = itemWriter.createItem(userId, appName, item);
+                if (result.newApp()) {
+                    newApps.add(appName);
                 }
-
-                String appName = (item.appName() == null || item.appName().isBlank())
-                    ? "未识别" : item.appName().trim();
-
-                Long appId;
-                if (processedApps.contains(appName)) {
-                    VaultApp existing = appRepository.findByUserIdAndName(userId, appName)
-                        .orElseThrow();
-                    appId = existing.getId();
-                } else {
-                    VaultApp app = appRepository.findByUserIdAndName(userId, appName)
-                        .orElseGet(() -> {
-                            VaultApp created = appRepository.save(VaultApp.builder()
-                                .userId(userId)
-                                .name(appName)
-                                .itemCount(0)
-                                .build());
-                            newApps.add(appName);
-                            return created;
-                        });
-                    appId = app.getId();
-                    processedApps.add(appName);
-                }
-
-                vaultItemService.create(userId, new com.xwq.intelligence.vault.dto.VaultItemRequest(
-                    appId,
-                    item.username() == null ? "" : item.username(),
-                    item.password() == null ? "" : item.password(),
-                    item.url(),
-                    item.notes()
-                ));
                 imported++;
             } catch (Exception e) {
-                log.warn("导入失败: item={}, err={}", item, e.getMessage());
+                // H3: 不再打印整个 item（record 的 toString 含明文 password）
+                log.warn("导入失败: appName={}, username={}, err={}",
+                    appName, item.username(), e.getMessage());
                 skipped++;
-                skippedReasons.add(e.getMessage());
+                skippedReasons.add(e.getMessage() != null
+                    ? e.getMessage() : e.getClass().getSimpleName());
             }
         }
 

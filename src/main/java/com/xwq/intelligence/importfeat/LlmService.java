@@ -112,7 +112,7 @@ public class LlmService {
                 throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + embedded);
             }
 
-            log.debug("LLM 返回: {}", content);
+            log.debug("LLM 返回: {}", redactPasswords(content));
             return parseCandidates(content, source);
         } catch (BusinessException e) {
             throw e;
@@ -278,7 +278,7 @@ public class LlmService {
         if (firstBracket >= 0 && lastBracket > firstBracket) {
             json = json.substring(firstBracket, lastBracket + 1).trim();
         } else {
-            log.warn("LLM 返回中找不到 JSON 数组: {}", json);
+            log.warn("LLM 返回中找不到 JSON 数组（长度 {}）", json.length());
             return List.of();
         }
 
@@ -286,7 +286,7 @@ public class LlmService {
         try {
             JsonNode arr = MAPPER.readTree(json);
             if (!arr.isArray()) {
-                log.warn("LLM 返回非数组: {}", json);
+                log.warn("LLM 返回非数组（长度 {}）", json.length());
                 return List.of();
             }
             int idx = 0;
@@ -314,9 +314,20 @@ public class LlmService {
                 ));
             }
         } catch (Exception e) {
-            log.warn("LLM 返回解析失败: {} - 内容: {}", e.getMessage(), json);
+            log.warn("LLM 返回解析失败: {}（长度 {}）", e.getMessage(), json.length());
         }
         return result;
+    }
+
+    /**
+     * 日志脱敏（H3）：把 JSON 里的 password 值替换成 ***。
+     * <p>LLM 的原始返回里带着用户全部明文的账号密码，任何级别的日志都不允许原样落盘。</p>
+     */
+    static String redactPasswords(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.replaceAll("(\"password\"\\s*:\\s*)\"[^\"]*\"", "$1\"***\"");
     }
 
     private static String textOrEmpty(JsonNode node, String field) {

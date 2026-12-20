@@ -72,7 +72,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             Optional<UserDetails> userDetailsOpt = userDetailsService.loadUserById(userId);
             if (userDetailsOpt.isPresent()) {
                 UserDetails userDetails = userDetailsOpt.get();
-                if (!userDetails.isEnabled()) {
+                // M3: 改密 / 管理员重置密码后 token_version 自增，旧 JWT 立即失效
+                Integer tokenVersion = jwtUtil.getTokenVersion(token);
+                int currentVersion = (userDetails instanceof UserPrincipal principal)
+                    ? principal.getTokenVersion() : 0;
+                if (tokenVersion == null || tokenVersion != currentVersion) {
+                    log.warn("AUTH_FILTER: userId={} token version mismatch (token={}, current={}), reject",
+                        userId, tokenVersion, currentVersion);
+                } else if (!userDetails.isEnabled()) {
                     log.warn("AUTH_FILTER: userId={} is disabled, reject", userId);
                 } else {
                     Collection<? extends GrantedAuthority> auths = userDetails.getAuthorities();

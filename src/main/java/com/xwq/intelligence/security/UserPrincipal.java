@@ -27,6 +27,11 @@ public class UserPrincipal implements UserDetails {
         return user.getId();
     }
 
+    /** 当前令牌版本号（M3）：与 JWT 里的 {@code ver} 声明比对，改密后会不一致。 */
+    public int getTokenVersion() {
+        return User.versionOf(user.getTokenVersion());
+    }
+
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
         Set<String> permissions = RolePermissionMapping.getPermissions(user.getRole());

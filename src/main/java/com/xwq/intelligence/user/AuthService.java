@@ -9,14 +9,11 @@ import com.xwq.intelligence.user.dto.RegisterRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 
 /**
  * 认证服务：注册 / 登录 / 改密 / 获取当前用户。
@@ -31,19 +28,17 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
-
-    @Value("${app.security.max-failed-attempts:5}")
-    private int maxFailedAttempts;
-
-    @Value("${app.security.lock-duration-minutes:15}")
-    private long lockDurationMinutes;
+    /** 失败计数写入必须走独立 Bean，同类自调用会让 REQUIRES_NEW 失效（H2） */
+    private final LoginAttemptService loginAttemptService;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
-                       JwtUtil jwtUtil) {
+                       JwtUtil jwtUtil,
+                       LoginAttemptService loginAttemptService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
+        this.loginAttemptService = loginAttemptService;
     }
 
     @Transactional
@@ -88,7 +83,8 @@ public class AuthService {
             throw new BusinessException(ErrorCode.ACCOUNT_DISABLED, "Account is disabled");
         }
         if (!passwordEncoder.matches(req.password(), user.getPasswordHash())) {
-            recordFailedLogin(user);
+            // H2: 必须经独立 Bean 调用，REQUIRES_NEW 才会生效（外层随后的异常会把本事务回滚）
+            loginAttemptService.recordFailure(user.getId());
             throw invalidCredentials();
         }
 
@@ -111,6 +107,8 @@ public class AuthService {
             throw new BusinessException(ErrorCode.OLD_PASSWORD_MISMATCH, "Old password incorrect");
         }
         user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
+        // M3: 令牌版本 +1 —— 已签发的旧 JWT（含泄露的那份）立即失效，用户需重新登录
+        user.setTokenVersion(User.nextTokenVersion(user.getTokenVersion()));
         userRepository.save(user);
     }
 
@@ -118,26 +116,6 @@ public class AuthService {
         return userRepository.findById(userId)
             .map(UserDTO::from)
             .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND, "User not found"));
-    }
-
-    /**
-     * 记录一次登录失败。
-     * <p>
-     * 使用 {@link Propagation#REQUIRES_NEW} 开启独立事务,确保失败计数与锁定时间
-     * 在外层事务因 {@link com.xwq.intelligence.common.BusinessException} 回滚时仍然持久化。
-     * 修正前:本方法被 {@link #login} 在异常抛出前调用,而外层事务在 RuntimeException 上回滚,
-     * 导致失败计数被一并回滚,锁定机制完全失效。
-     * </p>
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordFailedLogin(User user) {
-        int attempts = (user.getFailedAttempts() == null ? 0 : user.getFailedAttempts()) + 1;
-        user.setFailedAttempts(attempts);
-        if (attempts >= maxFailedAttempts) {
-            user.setLockedUntil(Instant.now().plus(lockDurationMinutes, ChronoUnit.MINUTES));
-            user.setFailedAttempts(0);
-        }
-        userRepository.save(user);
     }
 
     private BusinessException invalidCredentials() {

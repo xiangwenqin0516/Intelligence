@@ -31,6 +31,8 @@ public class FuelRecordService {
 
     private final FuelRecordRepository recordRepository;
     private final VehicleRepository vehicleRepository;
+    /** M1: 导入逐行落库必须走独立事务，见 {@link FuelImportRowWriter} */
+    private final FuelImportRowWriter importRowWriter;
 
     @Transactional(readOnly = true)
     public List<FuelRecordResponse> listByVehicle(Long userId, Long vehicleId) {
@@ -52,19 +54,8 @@ public class FuelRecordService {
             ? req.totalCost()
             : req.volumeL().multiply(req.pricePerL()).setScale(2, RoundingMode.HALF_UP);
 
-        // 里程合理性检查：本次里程不应小于已有最大里程太多（允许手动补录）
-        List<FuelRecord> existing = recordRepository
-            .findByUserIdAndVehicleIdOrderByRecordDateDescOdometerKmDesc(userId, vehicleId);
-        if (!existing.isEmpty()) {
-            BigDecimal maxOdo = existing.get(0).getOdometerKm();
-            if (req.odometerKm().compareTo(maxOdo) < 0) {
-                // 倒退超过 1000km 视为录入错误
-                if (maxOdo.subtract(req.odometerKm()).compareTo(new BigDecimal("1000")) > 0) {
-                    throw new BusinessException(ErrorCode.BAD_REQUEST,
-                        "里程数 " + req.odometerKm() + " 小于已记录的最大里程 " + maxOdo + "，疑似录错");
-                }
-            }
-        }
+        // L3: 里程合理性检查（本次里程不应比该车已有最大里程倒退超过 1000km）
+        validateOdometer(userId, vehicleId, req.odometerKm(), null);
 
         FuelRecord r = FuelRecord.builder()
             .userId(userId)
@@ -94,6 +85,10 @@ public class FuelRecordService {
     public FuelRecordResponse update(Long userId, Long recordId, FuelRecordRequest req) {
         FuelRecord r = recordRepository.findByIdAndUserId(recordId, userId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Fuel record not found"));
+
+        // L3: update 之前完全不做里程校验，可绕过 create 的 1000km 防错；这里补上
+        // （比对时排除自身，否则「把最大里程那条改小」会被自己卡住）
+        validateOdometer(userId, r.getVehicleId(), req.odometerKm(), r.getId());
 
         if (req.recordDate() != null) r.setRecordDate(req.recordDate());
         if (req.odometerKm() != null) r.setOdometerKm(req.odometerKm());
@@ -126,6 +121,45 @@ public class FuelRecordService {
         FuelRecord r = recordRepository.findByIdAndUserId(recordId, userId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Fuel record not found"));
         recordRepository.delete(r);
+    }
+
+    /**
+     * 里程合理性校验（L3）。
+     *
+     * <p>修正前注释写的是「已有最大里程」，代码却取 {@code findBy...OrderByRecordDateDesc} 的
+     * 第 0 条 —— 那是<b>最新日期</b>记录的里程，不是最大值：补录一条旧记录后基准就错了。
+     * 这里改成真正遍历求最大值。</p>
+     *
+     * @param excludeRecordId 编辑时排除记录自身（null 表示新建）
+     */
+    private void validateOdometer(Long userId, Long vehicleId, BigDecimal odometerKm, Long excludeRecordId) {
+        if (odometerKm == null) {
+            return;
+        }
+        List<FuelRecord> existing = recordRepository
+            .findByUserIdAndVehicleIdOrderByRecordDateDescOdometerKmDesc(userId, vehicleId);
+        BigDecimal maxOdo = null;
+        for (FuelRecord r : existing) {
+            if (excludeRecordId != null && excludeRecordId.equals(r.getId())) {
+                continue;
+            }
+            BigDecimal odo = r.getOdometerKm();
+            if (odo == null) {
+                continue;
+            }
+            if (maxOdo == null || odo.compareTo(maxOdo) > 0) {
+                maxOdo = odo;
+            }
+        }
+        if (maxOdo == null) {
+            return;
+        }
+        // 倒退超过 1000km 视为录入错误（允许小幅回填）
+        if (odometerKm.compareTo(maxOdo) < 0
+            && maxOdo.subtract(odometerKm).compareTo(new BigDecimal("1000")) > 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                "里程数 " + odometerKm + " 小于已记录的最大里程 " + maxOdo + "，疑似录错");
+        }
     }
 
     /**
@@ -180,7 +214,8 @@ public class FuelRecordService {
      *
      * @return 导入结果（成功数 / 跳过数 / 跳过原因）
      */
-    @Transactional
+    // M1: 不加 @Transactional —— 每行由 importRowWriter 独立事务提交，
+    // 否则某行失败会把外层事务标记成 rollback-only，提交时整批回滚 + 500。
     public ImportFuelCsvResponse importFromCsv(Long userId, Long vehicleId, MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "文件为空");
@@ -229,7 +264,8 @@ public class FuelRecordService {
                     .station(row.station())
                     .notes(row.notes())
                     .build();
-                r = recordRepository.save(r);
+                // M1: 每行独立事务（REQUIRES_NEW + saveAndFlush），失败只跳过这一行
+                r = importRowWriter.save(r);
                 imported++;
                 importedRows.add(new ImportFuelCsvResponse.ImportedRow(
                     r.getId(), r.getRecordDate().toString(), r.getOdometerKm().toPlainString()

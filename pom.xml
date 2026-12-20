@@ -160,6 +160,17 @@
     </dependencies>
 
     <build>
+        <resources>
+            <!-- H1: src/main/resources/.env 是本机开发凭据，绝不能被 Maven 默认打包进 jar。
+                 运行时凭据一律走环境变量（NAS compose）或工作目录的 .env（本地 Dotenv 加载）。 -->
+            <resource>
+                <directory>src/main/resources</directory>
+                <excludes>
+                    <exclude>.env</exclude>
+                    <exclude>**/.env</exclude>
+                </excludes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

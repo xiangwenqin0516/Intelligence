@@ -92,6 +92,8 @@ public class JwtUtil {
             .claim("username", user.getUsername())
             .claim("role", user.getRole().name())
             .claim("enabled", user.getStatus() != null && user.getStatus() == 1)
+            // M3: 令牌版本号；改密后 users.token_version 自增，旧 token 在 JwtAuthFilter 被拒
+            .claim("ver", User.versionOf(user.getTokenVersion()))
             .issuedAt(now)
             .expiration(expiry)
             .signWith(key)
@@ -110,6 +112,20 @@ public class JwtUtil {
         try {
             return Long.parseLong(parseClaims(token).getSubject());
         } catch (JwtException | NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 取令牌版本号（M3）。老 token 没有 {@code ver} 声明时返回 0；
+     * 解析失败返回 null（调用方应先判 userId，正常情况下不会走到这里）。
+     */
+    public Integer getTokenVersion(String token) {
+        try {
+            Claims claims = parseClaims(token);
+            Integer ver = claims.get("ver", Integer.class);
+            return ver == null ? 0 : ver;
+        } catch (JwtException | IllegalArgumentException e) {
             return null;
         }
     }

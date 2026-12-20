@@ -102,6 +102,27 @@ public class User {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    /**
+     * 令牌版本号（M3）。
+     * <p>JWT 里带 {@code ver} 声明，鉴权时与该列比对；改密 / 管理员重置密码时自增，
+     * 已签发的旧 token 立刻失效（改密即止损，不必等 24h 过期）。</p>
+     * <p>列声明为可空是为了让 {@code ddl-auto=update} 在已有数据的表上平滑加列，
+     * 历史行与旧 token 都按 0 处理，升级当次不会把所有人踢下线。</p>
+     */
+    @Column(name = "token_version")
+    @Builder.Default
+    private Integer tokenVersion = 0;
+
+    /** 归一化版本号：null 视作 0。 */
+    public static int versionOf(Integer tokenVersion) {
+        return tokenVersion == null ? 0 : tokenVersion;
+    }
+
+    /** 下一次版本号（改密 / 重置密码后调用，使旧 JWT 失效）。 */
+    public static int nextTokenVersion(Integer current) {
+        return versionOf(current) + 1;
+    }
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

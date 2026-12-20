@@ -207,7 +207,9 @@ def patch_jar(pkg_dir, env_path, log=print):
                 zout.writestr(info, data)
     with zipfile.ZipFile(tmp, "r") as z:
         assert len(z.namelist()) == len(names), "entry count changed"
-        assert "wxe31ccd77b45ba881" in z.read(target).decode("utf-8")
+        # 用本次 .env 里的值校验（原先硬编码了某个 AppID，换小程序就会误报）
+        patched = z.read(target).decode("utf-8")
+        assert app_id in patched and app_secret in patched, "wx credentials not patched"
     os.replace(tmp, jar)
     log("  [patch] %s: wx credentials baked in as fallback defaults" % jar)
     return True

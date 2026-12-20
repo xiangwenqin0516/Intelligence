@@ -1,6 +1,7 @@
 package com.xwq.intelligence.user;
 
 import com.xwq.intelligence.common.ApiResponse;
+import com.xwq.intelligence.security.ClientIpResolver;
 import com.xwq.intelligence.security.UserPrincipal;
 import com.xwq.intelligence.user.dto.ChangePasswordRequest;
 import com.xwq.intelligence.user.dto.LoginRequest;
@@ -109,12 +110,8 @@ public class AuthController {
         if (source == null || source.isBlank()) {
             source = WxBindLog.SOURCE_UNKNOWN;
         }
-        String ip = http.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isBlank()) {
-            ip = ip.split(",")[0].trim();
-        } else {
-            ip = http.getRemoteAddr();
-        }
+        // L2: 取 X-Forwarded-For 末段（nginx 追加的真实对端），不信任客户端自报的首段
+        String ip = ClientIpResolver.resolve(http);
         return new WxRequestContext(source, ip, http.getHeader("User-Agent"));
     }
 }

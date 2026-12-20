@@ -7,9 +7,12 @@ import com.xwq.intelligence.user.dto.UpdateUserRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 /**
  * 用户管理 Service(仅管理员)。
@@ -23,12 +26,38 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class UserService {
 
+    /**
+     * 带 {@code user_id} 的业务表（M2）。删用户时必须一并清掉，否则保管箱密文、
+     * 账目、车辆、费用等全成孤儿数据永久残留。
+     * <p>这里刻意用表名常量 + JdbcTemplate 而不是注入各模块的 Repository：
+     * 一来 user 包不应该反向依赖 vault/ledger/fuel/expense 包，
+     * 二来删除只按 user_id 等值匹配，不涉及拼接用户输入。
+     * 新增带 user_id 的表时记得补进这个清单。</p>
+     */
+    private static final List<String> USER_OWNED_TABLES = List.of(
+        "vault_items",
+        "vault_apps",
+        "ledger_entries",
+        "ledger_budgets",
+        "ledger_categories",
+        "ledger_accounts",
+        "fuel_records",
+        "vehicles",
+        "expenses",
+        "expense_categories",
+        "user_group_members"
+    );
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbcTemplate;
 
-    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserService(UserRepository userRepository,
+                       PasswordEncoder passwordEncoder,
+                       JdbcTemplate jdbcTemplate) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Transactional(readOnly = true)
@@ -95,6 +124,11 @@ public class UserService {
         if (user.getRole() == Role.ADMIN) {
             ensureNotLastAdmin(id);
         }
+        // M2: 先清业务数据再删用户（同一事务，要么全成功要么全回滚）
+        for (String table : USER_OWNED_TABLES) {
+            jdbcTemplate.update("DELETE FROM " + table + " WHERE user_id = ?", id);
+        }
+        // wx_bind_logs 属审计日志，刻意保留（用户已删时其 user_id 作为历史记录存在）
         userRepository.delete(user);
     }
 
@@ -118,6 +152,8 @@ public class UserService {
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setFailedAttempts(0);
         user.setLockedUntil(null);
+        // M3: 管理员重置密码同样要让该用户已签发的 token 失效
+        user.setTokenVersion(User.nextTokenVersion(user.getTokenVersion()));
         userRepository.save(user);
     }
 
