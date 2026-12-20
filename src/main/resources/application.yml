@@ -60,6 +60,11 @@ app:
     # 不配置时 POST /api/auth/wx-login 返回 WX_NOT_CONFIGURED
     app-id: ${WX_APP_ID:}
     app-secret: ${WX_APP_SECRET:}
+    # 绑定 / 解绑的独立限流（只统计失败次数）。
+    # 刻意不复用登录的 failedAttempts / lockedUntil：否则攻击者可以对着绑定接口
+    # 试错密码，把正常用户锁在门外，而自己什么都不损失。
+    bind-max-attempts: ${WX_BIND_MAX_ATTEMPTS:5}
+    bind-window-minutes: ${WX_BIND_WINDOW_MINUTES:10}
   jwt:
     # HS256 密钥,至少 32 字节(256 bit)。生产环境必须改、必须从环境变量注入
     secret: ${JWT_SECRET:dev-secret-please-change-me-to-a-strong-random-string-32bytes-min}

@@ -62,12 +62,29 @@ public class User {
 
     /**
      * 微信 openid（小程序用户唯一标识）。
-     * <p>为空表示该账号未绑定微信。为 null 时不参与唯一性判断，
-     * 因此这里不声明 unique 约束，避免 Hibernate 在已有数据的表上重建索引；
-     * 唯一性由 {@link UserRepository#existsByWxOpenid(String)} 在服务层保证。</p>
+     * <p>为空表示该账号未绑定微信。</p>
+     *
+     * <p><b>唯一性由数据库保证</b>：{@code uk_users_wx_openid} 唯一索引由
+     * {@code deploy/sql/2026-12-20-wx-binding.sql} 手工创建（MySQL 唯一索引允许多个 NULL，
+     * 不会误伤未绑定账号）。这里刻意<b>不</b>声明 {@code unique = true}，避免 Hibernate
+     * 在 {@code ddl-auto=update} 下尝试重建索引；服务层的 {@code existsByWxOpenid}
+     * 只做前置快速失败，并发下的最终一致性交给唯一索引。</p>
      */
     @Column(name = "wx_openid", length = 64)
     private String wxOpenid;
+
+    /**
+     * 微信 unionid（同一开放平台账号下跨应用的用户标识）。
+     * <p>只有小程序已绑定微信开放平台时，{@code jscode2session} 才会返回该字段；
+     * 当前小程序未绑定开放平台（实测响应里没有 unionid），因此该列长期为 NULL，
+     * 属于为将来预留的字段。写入策略是「有则存、无则跳过」，绑定开放平台后无需改代码。</p>
+     */
+    @Column(name = "wx_unionid", length = 64)
+    private String wxUnionid;
+
+    /** 微信绑定时间（解绑时清空） */
+    @Column(name = "wx_bound_at")
+    private Instant wxBoundAt;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)

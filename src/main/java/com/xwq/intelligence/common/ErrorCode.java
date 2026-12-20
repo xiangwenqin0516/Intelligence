@@ -35,10 +35,19 @@ public final class ErrorCode {
     public static final int CANNOT_DEMOTE_LAST_ADMIN = 1009;
     public static final int CANNOT_DELETE_SELF = 1010;
 
-    // 微信登录 1030+
+    // 微信登录 / 绑定 1030+
     public static final int WX_NOT_CONFIGURED = 1030;
     public static final int WX_CODE_INVALID = 1031;
+    /** 该微信号（openid）已经绑定在另一个账号上 */
     public static final int WX_ALREADY_BOUND = 1032;
+    /** 当前账号已经绑定了另一个微信号，需要先解绑 */
+    public static final int WX_ALREADY_BOUND_SELF = 1033;
+    /** 该微信号尚未绑定任何账号（wx-login 不再自动建号，需引导绑定或注册） */
+    public static final int WX_NOT_BOUND = 1034;
+    /** 绑定 / 解绑操作过于频繁（独立限流，不影响正常登录） */
+    public static final int WX_BIND_RATE_LIMITED = 1035;
+    /** 当前账号没有可用的登录密码，无法解绑微信 */
+    public static final int WX_UNBIND_NOT_ALLOWED = 1036;
 
     // 保管箱 1100+
     public static final int VAULT_NOT_FOUND = 1101;
