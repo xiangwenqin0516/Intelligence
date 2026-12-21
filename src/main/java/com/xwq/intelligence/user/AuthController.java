@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>POST /api/auth/register     注册（首注册为 ADMIN）</li>
  *   <li>POST /api/auth/login        登录返回 JWT</li>
- *   <li>POST /api/auth/wx-login     微信一键登录（code 换 openid，未绑定则返回 WX_NOT_BOUND）</li>
+ *   <li>POST /api/auth/wx-login     微信一键登录（code 换 openid，未绑定则自动注册）</li>
  *   <li>POST /api/auth/wx-bind      把微信绑定到已有账号（验用户名密码）</li>
  *   <li>POST /api/auth/wx-register  用微信注册新账号并绑定</li>
  *   <li>GET  /api/auth/me           当前用户信息</li>
@@ -65,8 +65,8 @@ public class AuthController {
      * 微信小程序一键登录。
      *
      * <p>code 由小程序 wx.login() 获取（5 分钟有效、只能用一次）。
-     * 已绑定微信的账号直接登录；<b>未绑定则返回 {@code WX_NOT_BOUND}(1034)</b>，
-     * 由前端引导用户绑定已有账号或注册新账号——不再自动创建 {@code wx_xxxxxx} 影子账号。</p>
+     * 已绑定微信的账号直接登录；<b>未绑定则自动注册一个新账号并绑定该 openid</b>
+     * （v3：微信登录自动注册），直接签发 JWT。</p>
      */
     @PostMapping("/wx-login")
     public ApiResponse<AuthService.LoginResult> wxLogin(@Valid @RequestBody WxLoginRequest req) {

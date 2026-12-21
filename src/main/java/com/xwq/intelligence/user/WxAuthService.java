@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * 微信小程序登录与账号绑定服务。
@@ -43,6 +44,9 @@ import java.util.Optional;
  * 而影子账号的随机密码没人知道，解绑即锁死，也无法在 Web 端登录。</p>
  * <p>v2 改为：<b>未绑定就返回 {@link ErrorCode#WX_NOT_BOUND}</b>，由前端引导用户
  * 「绑定已有账号」或「注册新账号」。因此系统里不会再产生影子账号。</p>
+ * <p>v3（当前）：按用户要求重新支持「<b>微信登录自动注册</b>」——openid 未绑定时
+ * {@link #wxLogin} 自动创建账号并绑定（用户名 {@code wx_ + openid 前 12 位}），
+ * 直接签发 JWT。历史遗留的 {@code wx_xxx} 影子账号（用户 11 / 12）已禁用并解绑。</p>
  *
  * <h3>安全约束</h3>
  * <ul>
@@ -103,8 +107,8 @@ public class WxAuthService {
     /**
      * 微信一键登录。
      *
-     * <p>openid 已绑定账号 → 直接签发 JWT；<b>未绑定 → 抛 {@link ErrorCode#WX_NOT_BOUND}</b>
-     * （v2 不再自动建号）。</p>
+     * <p>openid 已绑定账号 → 直接签发 JWT；<b>未绑定 → 自动注册一个新账号并绑定该 openid</b>
+     * （v3：支持微信登录自动注册，不必再先填用户名密码）。</p>
      */
     @Transactional
     public AuthService.LoginResult wxLogin(String code) {
@@ -112,9 +116,7 @@ public class WxAuthService {
 
         Optional<User> bound = userRepository.findByWxOpenid(session.openid());
         if (bound.isEmpty()) {
-            log.info("WX_LOGIN_NOT_BOUND: openidHead={}", head(session.openid()));
-            throw new BusinessException(ErrorCode.WX_NOT_BOUND,
-                    "该微信尚未绑定账号，请先绑定已有账号或注册新账号");
+            return autoRegister(session);
         }
 
         User user = bound.get();
@@ -128,6 +130,75 @@ public class WxAuthService {
         log.info("WX_LOGIN: userId={}, username={}, role={}",
                 user.getId(), user.getUsername(), user.getRole());
         return issueToken(user);
+    }
+
+    /**
+     * 微信登录时该 openid 还没有账号 → 自动注册并绑定（v3）。
+     *
+     * <p>用户名取 {@code wx_ + openid 前 12 位}（与历史自动建号格式一致），
+     * 撞名时追加序号；密码写一段随机 UUID 的 BCrypt 哈希——没人知道它，
+     * 这个账号只能用微信登录（后续可在「账号安全」里用微信身份改密）。</p>
+     *
+     * <p>并发时（同一 openid 两次登录同时建号）由 {@code uk_users_wx_openid}
+     * 唯一索引兜底，捕获冲突后重查一次直接登录。</p>
+     */
+    private AuthService.LoginResult autoRegister(WxSession session) {
+        String base = "wx_" + shortOpenid(session.openid());
+        String username = base;
+        int seq = 0;
+        while (userRepository.existsByUsername(username)) {
+            seq++;
+            if (seq > 50) {
+                username = base + "_" + Long.toHexString(System.nanoTime());
+                break;
+            }
+            username = base + "_" + seq;
+        }
+
+        boolean isFirstUser = userRepository.count() == 0;
+        User user = User.builder()
+                .username(username)
+                .passwordHash(passwordEncoder.encode(UUID.randomUUID().toString()))
+                .displayName("微信用户")
+                .role(isFirstUser ? Role.ADMIN : Role.USER)
+                .status(1)
+                .failedAttempts(0)
+                .wxOpenid(session.openid())
+                .wxUnionid(blankToNull(session.unionid()))
+                .wxBoundAt(Instant.now())
+                .tokenVersion(0)
+                .build();
+        try {
+            user = userRepository.save(user);
+        } catch (DataIntegrityViolationException e) {
+            // 并发建号：openid 唯一索引冲突 → 重查后直接登录
+            Optional<User> again = userRepository.findByWxOpenid(session.openid());
+            if (again.isPresent()) {
+                return issueToken(again.get());
+            }
+            log.warn("WX_AUTO_REGISTER_CONFLICT: username={}, reason={}",
+                    username, e.getMostSpecificCause().getMessage());
+            throw new BusinessException(ErrorCode.WX_ALREADY_BOUND, "注册冲突，请重试");
+        }
+
+        auditService.record(user.getId(), session.openid(), WxBindLog.ACTION_REGISTER,
+                WxBindLog.RESULT_SUCCESS, "auto register on wx-login", WxRequestContext.unknown());
+        log.info("WX_AUTO_REGISTER: userId={}, username={}, role={}, isFirstUser={}",
+                user.getId(), user.getUsername(), user.getRole(), isFirstUser);
+
+        user.setLastLoginAt(Instant.now());
+        user = userRepository.save(user);
+        return new AuthService.LoginResult(jwtUtil.generateToken(user), UserDTO.from(user));
+    }
+
+    /** openid 前 12 位作为用户名后缀（只保留 [A-Za-z0-9_]） */
+    private static String shortOpenid(String openid) {
+        if (openid == null || openid.isBlank()) {
+            return "user";
+        }
+        String s = openid.length() <= 12 ? openid : openid.substring(0, 12);
+        String cleaned = s.replaceAll("[^A-Za-z0-9_]", "");
+        return cleaned.isEmpty() ? "user" : cleaned;
     }
 
     /**
