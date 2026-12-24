@@ -62,6 +62,14 @@ public class VaultItemController {
         return ApiResponse.ok(Map.of("password", service.revealPassword(me.getId(), id)));
     }
 
+    /** 该条目当前的 TOTP 验证码（配置了 TOTP 密钥的条目才有） */
+    @GetMapping("/{id}/totp")
+    @PreAuthorize("hasAuthority('VAULT_ITEM_REVEAL_OWN')")
+    public ApiResponse<Map<String, Object>> totp(@AuthenticationPrincipal UserPrincipal me,
+                                                 @PathVariable Long id) {
+        return ApiResponse.ok(service.totpCode(me.getId(), id));
+    }
+
     @PostMapping
     public ApiResponse<VaultItemDTO> create(@AuthenticationPrincipal UserPrincipal me,
                                             @Valid @RequestBody VaultItemRequest req) {

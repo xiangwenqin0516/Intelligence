@@ -62,6 +62,15 @@ public class VaultItem {
     @Column(name = "password_encrypted", nullable = false, length = 1024)
     private String password;
 
+    /**
+     * TOTP 两步验证密钥（Base32，可选）。
+     * <p>与密码一样经 EncryptedStringConverter 加密入库；只用于服务端生成 6 位验证码，
+     * 不在列表/详情里下发明文。没有绑定两步验证的条目为 null。</p>
+     */
+    @Convert(converter = EncryptedStringConverter.class)
+    @Column(name = "totp_secret_encrypted", length = 1024)
+    private String totpSecret;
+
     @Column(length = 500)
     private String url;
 

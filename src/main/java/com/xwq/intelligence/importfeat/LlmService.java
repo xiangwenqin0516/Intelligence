@@ -101,6 +101,21 @@ public class LlmService {
 
         String userPrompt = "用户提供的文本：\n" + text;
 
+        String content = complete(systemPrompt, userPrompt);
+        if (content == null) return List.of();
+        log.debug("LLM 返回: {}", redactPasswords(content));
+        return parseCandidates(content, source);
+    }
+
+    /**
+     * 通用的一次模型调用：把 systemPrompt 与 userPrompt 拼成一次对话并返回模型文本。
+     * <p>LLM 未启用时返回 {@code null}；模型报错抛 {@link BusinessException}（code=LLM_CALL_FAILED）。</p>
+     */
+    public String complete(String systemPrompt, String userPrompt) {
+        if (!enabled) {
+            log.debug("LLM 未启用，跳过");
+            return null;
+        }
         try {
             ChatResponse response = chatModel.call(new Prompt(systemPrompt + "\n\n" + userPrompt));
             String content = readText(response);
@@ -111,9 +126,7 @@ public class LlmService {
                 log.warn("LLM 返回错误内容: {}", embedded);
                 throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + embedded);
             }
-
-            log.debug("LLM 返回: {}", redactPasswords(content));
-            return parseCandidates(content, source);
+            return content;
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {

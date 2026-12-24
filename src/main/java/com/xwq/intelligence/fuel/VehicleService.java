@@ -4,6 +4,7 @@ import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.fuel.dto.VehicleRequest;
 import com.xwq.intelligence.fuel.dto.VehicleResponse;
+import com.xwq.intelligence.plan.MaintenancePlanRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +17,7 @@ public class VehicleService {
 
     private final VehicleRepository vehicleRepository;
     private final FuelRecordRepository fuelRecordRepository;
+    private final MaintenancePlanRepository maintenancePlanRepository;
 
     @Transactional(readOnly = true)
     public List<VehicleResponse> list(Long userId) {
@@ -69,6 +71,8 @@ public class VehicleService {
         if (!records.isEmpty()) {
             fuelRecordRepository.deleteAll(records);
         }
+        // 保养计划随车一起删，避免留下孤儿
+        maintenancePlanRepository.deleteByUserIdAndVehicleId(userId, v.getId());
         vehicleRepository.delete(v);
     }
 }

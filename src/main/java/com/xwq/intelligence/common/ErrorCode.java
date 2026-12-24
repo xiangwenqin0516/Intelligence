@@ -68,4 +68,13 @@ public final class ErrorCode {
     public static final int LEDGER_INSUFFICIENT_BALANCE = 1308;
     public static final int LEDGER_BUDGET_NOT_FOUND = 1309;
     public static final int LEDGER_ENTRY_NOT_FOUND = 1310;
+    /** 粘贴记账：没能识别出金额等关键信息 */
+    public static final int LEDGER_QUICK_PARSE_FAILED = 1311;
+
+    // 待办 / 周期账单 / 保养计划 1400+
+    public static final int TODO_NOT_FOUND = 1401;
+    public static final int RECURRING_BILL_NOT_FOUND = 1402;
+    public static final int MAINTENANCE_PLAN_NOT_FOUND = 1403;
+    /** TOTP 密钥格式不合法（不是 Base32，也不是 otpauth:// 链接） */
+    public static final int TOTP_SECRET_INVALID = 1404;
 }

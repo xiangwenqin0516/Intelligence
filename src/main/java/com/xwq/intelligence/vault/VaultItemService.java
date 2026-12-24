@@ -51,6 +51,26 @@ public class VaultItemService {
         return item.getPassword();
     }
 
+    /**
+     * 生成该条目当前的 TOTP 验证码（6 位，30 秒一换）。
+     * <p>只返回验证码与剩余秒数，不下发密钥本身。</p>
+     */
+    @Transactional(readOnly = true)
+    public java.util.Map<String, Object> totpCode(Long userId, Long itemId) {
+        VaultItem item = itemRepository.findByIdAndUserId(itemId, userId)
+            .orElseThrow(notFound());
+        String secret = item.getTotpSecret();
+        if (secret == null || secret.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该条目没有配置 TOTP 两步验证");
+        }
+        long now = System.currentTimeMillis() / 1000L;
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("code", TotpUtil.code(secret, now));
+        out.put("secondsRemaining", TotpUtil.secondsRemaining(now));
+        out.put("period", TotpUtil.PERIOD);
+        return out;
+    }
+
     @Transactional
     public VaultItemDTO create(Long userId, VaultItemRequest req) {
         if (req.password() == null || req.password().isBlank()) {
@@ -65,6 +85,7 @@ public class VaultItemService {
             .password(req.password())  // Converter 会加密入库
             .url(req.url())
             .notes(req.notes())
+            .totpSecret(TotpUtil.normalizeSecret(req.totpSecret()))
             .build();
         item = itemRepository.save(item);
         bumpAppItemCount(app);
@@ -85,6 +106,10 @@ public class VaultItemService {
         if (req.password() != null) item.setPassword(req.password());
         if (req.url() != null) item.setUrl(req.url());
         if (req.notes() != null) item.setNotes(req.notes());
+        // TOTP 密钥：null = 不改；空字符串 = 清除；其余按 Base32 / otpauth 链接规范化
+        if (req.totpSecret() != null) {
+            item.setTotpSecret(TotpUtil.normalizeSecret(req.totpSecret()));
+        }
         item = itemRepository.save(item);
         String appName = appRepository.findById(item.getAppId()).map(VaultApp::getName).orElse("(unknown)");
         return VaultItemDTO.masked(item, appName);

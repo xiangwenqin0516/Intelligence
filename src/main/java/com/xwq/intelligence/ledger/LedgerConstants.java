@@ -72,4 +72,20 @@ public final class LedgerConstants {
     public static String paymentMethodLabel(String method) {
         return method == null ? "" : PAYMENT_METHOD_LABELS.getOrDefault(method, "其他");
     }
+
+    /** 账户类型 → 默认支付方式（银行卡/信用卡统一归 CARD） */
+    public static String paymentMethodForAccountType(String accountType) {
+        if (accountType == null) return PAY_OTHER;
+        return switch (accountType) {
+            case ACCOUNT_CASH -> PAY_CASH;
+            case ACCOUNT_WECHAT -> PAY_WECHAT;
+            case ACCOUNT_ALIPAY -> PAY_ALIPAY;
+            case ACCOUNT_BANK_CARD, ACCOUNT_CREDIT_CARD -> PAY_CARD;
+            default -> PAY_OTHER;
+        };
+    }
+
+    public static boolean isValidPaymentMethod(String method) {
+        return method != null && PAYMENT_METHOD_LABELS.containsKey(method);
+    }
 }

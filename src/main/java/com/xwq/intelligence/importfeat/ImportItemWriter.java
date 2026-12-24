@@ -55,7 +55,8 @@ public class ImportItemWriter {
             item.username() == null ? "" : item.username(),
             item.password() == null ? "" : item.password(),
             item.url(),
-            item.notes()
+            item.notes(),
+            null
         ));
         return new Result(app.getId(), newApp);
     }
