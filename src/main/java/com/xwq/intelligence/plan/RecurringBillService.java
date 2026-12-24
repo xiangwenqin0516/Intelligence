@@ -98,9 +98,9 @@ public class RecurringBillService {
         int monthOfYear = normalizeMonth(req.monthOfYear() != null ? req.monthOfYear()
             : (req.nextDueDate() != null ? req.nextDueDate().getMonthValue() : LocalDate.now().getMonthValue()));
 
-        LocalDate nextDue = req.nextDueDate() != null
-            ? req.nextDueDate()
-            : computeNextDue(LocalDate.now(), frequency, dayOfMonth, monthOfYear);
+        boolean autoCreate = req.autoCreate() == null || req.autoCreate();
+        LocalDate nextDue = initialNextDue(LocalDate.now(), frequency, dayOfMonth, monthOfYear,
+            req.nextDueDate(), autoCreate);
 
         RecurringBill b = RecurringBill.builder()
             .userId(userId)
@@ -114,7 +114,7 @@ public class RecurringBillService {
             .dayOfMonth(dayOfMonth)
             .monthOfYear(monthOfYear)
             .nextDueDate(nextDue)
-            .autoCreate(req.autoCreate() == null || req.autoCreate())
+            .autoCreate(autoCreate)
             .enabled(req.enabled() == null || req.enabled())
             .note(trimToNull(req.note()))
             .build();
@@ -250,6 +250,25 @@ public class RecurringBillService {
             case LedgerConstants.ACCOUNT_BANK_CARD, LedgerConstants.ACCOUNT_CREDIT_CARD -> LedgerConstants.PAY_CARD;
             default -> LedgerConstants.PAY_OTHER;
         };
+    }
+
+    /**
+     * 新建账单的首期到期日。
+     *
+     * <p><b>首期不自动入账</b>：自动入账的账单如果首期就落在今天（例如今天恰好是账单日），
+     * 直接顺延到下一期。否则保存后第一次加载列表就会立刻补记一笔，看起来像重复扣了当月的钱；
+     * 用户想要当月这笔，可以自己用「确认入账」补上。手动确认的账单不受影响（本来就不会自动记）；
+     * 显式传入更早的日期也不受影响，仍按补记历史处理。</p>
+     */
+    static LocalDate initialNextDue(LocalDate today, String frequency, int dayOfMonth, int monthOfYear,
+                                    LocalDate explicit, boolean autoCreate) {
+        LocalDate nextDue = explicit != null
+            ? explicit
+            : computeNextDue(today, frequency, dayOfMonth, monthOfYear);
+        if (autoCreate && nextDue.equals(today)) {
+            nextDue = advance(frequency, dayOfMonth, monthOfYear, nextDue);
+        }
+        return nextDue;
     }
 
     static LocalDate computeNextDue(LocalDate today, String frequency, int dayOfMonth, int monthOfYear) {

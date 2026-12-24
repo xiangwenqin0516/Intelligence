@@ -53,6 +53,29 @@ class RecurringBillDateTest {
     }
 
     @Test
+    void initialNextDue_skips_first_period_when_auto_and_due_today() {
+        LocalDate today = LocalDate.of(2026, 12, 24);
+        // 今天恰好是账单日且开启自动入账 → 首期顺延到下一期
+        assertEquals(LocalDate.of(2027, 1, 24),
+            RecurringBillService.initialNextDue(today, "MONTHLY", 24, 12, null, true));
+        // 按年同理
+        assertEquals(LocalDate.of(2027, 12, 24),
+            RecurringBillService.initialNextDue(today, "YEARLY", 24, 12, null, true));
+        // 显式传入今天也一样顺延
+        assertEquals(LocalDate.of(2027, 1, 24),
+            RecurringBillService.initialNextDue(today, "MONTHLY", 24, 12, today, true));
+        // 手动确认的账单不受影响，仍保留今天
+        assertEquals(today,
+            RecurringBillService.initialNextDue(today, "MONTHLY", 24, 12, null, false));
+        // 首期不在今天时不做任何改动
+        assertEquals(LocalDate.of(2027, 1, 15),
+            RecurringBillService.initialNextDue(today, "MONTHLY", 15, 1, null, true));
+        // 显式传入更早的日期保留补记语义
+        assertEquals(LocalDate.of(2026, 11, 24),
+            RecurringBillService.initialNextDue(today, "MONTHLY", 24, 12, LocalDate.of(2026, 11, 24), true));
+    }
+
+    @Test
     void defaultPaymentOf_maps_account_types() {
         assertEquals("CASH", RecurringBillService.defaultPaymentOf("CASH"));
         assertEquals("WECHAT", RecurringBillService.defaultPaymentOf("WECHAT"));
