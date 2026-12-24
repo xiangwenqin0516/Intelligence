@@ -28,7 +28,10 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Spring Security 6 配置：无状态 + JWT + CORS。
@@ -46,6 +49,17 @@ public class SecurityConfig {
     /** 允许跨域的来源，逗号分隔。生产可设为空（同源通过 nginx 转发，不需要 CORS） */
     @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:4173}")
     private String allowedOrigins;
+
+    /**
+     * 额外固定放行的部署入口（逗号分隔），始终与 allowed-origins 合并。
+     * 为什么单列一项：Docker 容器创建后环境变量改不了（NAS 上只能停/启容器，
+     * 不能重建），.env 里残留的 APP_CORS_ALLOWED_ORIGINS（只含 dev 端口）会一直压过
+     * application.yml，导致浏览器访问 http://192.168.31.215:8888 时被 CORS 过滤器
+     * 以 403 Invalid CORS request 拒掉。换一个 env 覆盖不到的属性名，才能在只换 jar
+     * 的前提下把部署入口补回来。设为空则不追加。
+     */
+    @Value("${app.cors.deploy-origins:}")
+    private String deployOrigins;
 
     /**
      * 以下 4 项原先写死在代码里、yml 里那段同名配置是死配置（L1）。
@@ -133,10 +147,14 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
         // 把逗号分隔的字符串拆成列表，空字符串表示完全不允许跨域（生产同源场景）
-        List<String> origins = allowedOrigins == null || allowedOrigins.isBlank()
+        // 再并上 deploy-origins（部署入口，见字段注释），用 LinkedHashSet 去重保序
+        Set<String> merged = new LinkedHashSet<>(allowedOrigins == null || allowedOrigins.isBlank()
             ? List.of()
-            : List.of(allowedOrigins.split("\\s*,\\s*"));
-        cfg.setAllowedOrigins(origins);
+            : List.of(allowedOrigins.split("\\s*,\\s*")));
+        if (deployOrigins != null && !deployOrigins.isBlank()) {
+            merged.addAll(List.of(deployOrigins.split("\\s*,\\s*")));
+        }
+        cfg.setAllowedOrigins(new ArrayList<>(merged));
         cfg.setAllowedMethods(splitCsv(allowedMethods, List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")));
         cfg.setAllowedHeaders(splitCsv(allowedHeaders, List.of("*")));
         cfg.setExposedHeaders(splitCsv(exposedHeaders, List.of("Authorization")));

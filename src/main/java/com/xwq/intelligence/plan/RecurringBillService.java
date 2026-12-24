@@ -230,9 +230,12 @@ public class RecurringBillService {
     }
 
     private void postEntry(Long userId, RecurringBill b, LocalDate occurredAt) {
+        // description 记账单名；merchant 不再重复写账单名（列表摘要会拼成「description · merchant」，
+        // 之前两处都填同一个名字，界面就显示成「房租 · 房租」）。搜索用的是 description+notes+merchant，
+        // 只填 description 照样能搜到。
         LedgerEntryRequest req = new LedgerEntryRequest(
             b.getAccountId(), null, b.getCategoryCode(), occurredAt, b.getAmount(),
-            b.getName(), b.getNote(), b.getPaymentMethod(), b.getName(), null, true
+            b.getName(), b.getNote(), b.getPaymentMethod(), null, null, true
         );
         entryService.create(userId, req);
     }

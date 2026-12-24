@@ -85,6 +85,10 @@ app:
   # 生产用环境变量 APP_CORS_ALLOWED_ORIGINS=https://a,https://b 覆盖（优先级高于本文件）。
   cors:
     allowed-origins: http://localhost:5173,http://localhost:4173
+    # 部署入口，始终与 allowed-origins 合并（见 SecurityConfig#deployOrigins 注释）。
+    # 刻意不用 APP_CORS_ALLOWED_ORIGINS 这个名字：NAS 容器创建时把它钉死成了 dev 端口，
+    # 容器不能重建就改不了，用另一个属性名（APP_CORS_DEPLOY_ORIGINS 可覆盖）才能只换 jar 修复。
+    deploy-origins: http://192.168.31.215:8888,http://192.168.31.215:8443,https://ia1md403007.vicp.fun
     allowed-methods: GET,POST,PUT,DELETE,PATCH,OPTIONS
     allowed-headers: "*"
     exposed-headers: Authorization
