@@ -31,6 +31,8 @@ public class LedgerQuickParseService {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Pattern NUMBER = Pattern.compile("(\\d+(?:\\.\\d{1,2})?)");
+    /** 中文数字（含「半」），原文里出现这些就认为金额可能写成中文，不做阿拉伯数字比对 */
+    private static final String CHINESE_NUMERALS = "零一二三四五六七八九十百千万亿两半";
 
     /** 关键词 → 类别代码（本地兜底用） */
     private static final Map<String, List<String>> CATEGORY_KEYWORDS = new LinkedHashMap<>();
@@ -136,7 +138,7 @@ public class LedgerQuickParseService {
             支付方式只能是：CASH（现金）、WECHAT（微信）、ALIPAY（支付宝）、CARD（银行卡/信用卡）、OTHER（其他）。
 
             严格只返回一个 JSON 对象，不要任何解释、不要 markdown 代码块。字段：
-            {"amount": 数字(必填，>0), "category_code": "上面列表里最合适的类别 code", "account_id": 数字(上面列表里最合适的账户 id), "payment_method": "CASH|WECHAT|ALIPAY|CARD|OTHER", "date": "YYYY-MM-DD(没说就今天)", "description": "简短摘要，<=20字", "merchant": "商户名，没有就空字符串"}
+            {"amount": 数字(文本里没有明确金额时返回 0，绝不要编造金额), "category_code": "上面列表里最合适的类别 code", "account_id": 数字(上面列表里最合适的账户 id), "payment_method": "CASH|WECHAT|ALIPAY|CARD|OTHER", "date": "YYYY-MM-DD(没说就今天)", "description": "简短摘要，<=20字", "merchant": "商户名，没有就空字符串"}
             """.formatted(LocalDate.now(), catLines, accLines);
 
         String content = llmService.complete(systemPrompt, "用户输入：" + text);
@@ -158,6 +160,12 @@ public class LedgerQuickParseService {
                 }
             }
             if (amount == null || amount.signum() <= 0) return null;
+            // 模型有时会给没写金额的文本硬造一个金额（如 0.01）：
+            // 金额必须在原文里能找到（阿拉伯数字或中文数字），否则当作没解析出来，交给本地规则兜底
+            if (!amountAppearsInText(amount, text)) {
+                log.warn("LLM 返回的金额 {} 在原文里找不到，忽略并改用本地规则", amount.toPlainString());
+                return null;
+            }
 
             String categoryCode = textField(node, "category_code").toUpperCase();
             Long accountId = null;
@@ -185,6 +193,20 @@ public class LedgerQuickParseService {
             log.warn("LLM 记账解析结果无法解析: {}", e.getMessage());
             return null;
         }
+    }
+
+    /** 金额是否能在原文里找到（阿拉伯数字形式，或原文用了中文数字） */
+    private static boolean amountAppearsInText(BigDecimal amount, String text) {
+        if (amount == null || text == null || text.isEmpty()) return false;
+        String plain = amount.stripTrailingZeros().toPlainString();
+        if (text.contains(plain)) return true;
+        String intPart = amount.setScale(0, java.math.RoundingMode.DOWN).toPlainString();
+        if (!"0".equals(intPart) && text.contains(intPart)) return true;
+        // 中文数字（一百、三十五、半…）无法字符串比对，直接放行
+        for (int i = 0; i < CHINESE_NUMERALS.length(); i++) {
+            if (text.indexOf(CHINESE_NUMERALS.charAt(i)) >= 0) return true;
+        }
+        return false;
     }
 
     private String stripToJsonObject(String content) {
