@@ -22,7 +22,9 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -210,9 +212,12 @@ public class FuelRecordService {
     /**
      * 批量导入小熊油耗文件（CSV 或 xlsx）到指定车辆。
      * <p>根据文件后缀选 parser：.csv → CSV，.xlsx → POI。</p>
-     * <p>流程：解析 → 字段映射 → 逐条插入（单条失败不影响其他）。</p>
+     * <p>流程：解析 → 查重 → 字段映射 → 逐条插入（单条失败不影响其他）。</p>
+     * <p>查重规则：与已有记录（或同一文件里已导入的行）相比，
+     * 同日期且里程数值相等，或同日期且油量与总价数值都相等，视为重复行直接跳过；
+     * 重复行单独计入 {@code duplicates}，不计入 {@code imported} 也不计入 {@code skipped}。</p>
      *
-     * @return 导入结果（成功数 / 跳过数 / 跳过原因）
+     * @return 导入结果（成功数 / 重复数 / 跳过数 / 跳过原因）
      */
     // M1: 不加 @Transactional —— 每行由 importRowWriter 独立事务提交，
     // 否则某行失败会把外层事务标记成 rollback-only，提交时整批回滚 + 500。
@@ -244,13 +249,31 @@ public class FuelRecordService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "未解析出任何记录，请确认文件格式（小熊油耗 CSV / xlsx）");
         }
 
-        // 2. 逐条写入
+        // 2. 查重索引：已有记录的「日期+里程」与「日期+油量+总价」；同文件内已导入的行也加入索引
+        Set<String> seenOdometerKeys = new HashSet<>();
+        Set<String> seenAmountKeys = new HashSet<>();
+        List<FuelRecord> existing = recordRepository
+            .findByUserIdAndVehicleIdOrderByRecordDateDescOdometerKmDesc(userId, vehicleId);
+        for (FuelRecord r : existing) {
+            rememberKeys(seenOdometerKeys, seenAmountKeys,
+                r.getRecordDate(), r.getOdometerKm(), r.getVolumeL(), r.getTotalCost());
+        }
+
+        // 3. 逐条写入
         int imported = 0;
+        int duplicates = 0;
         int skipped = 0;
         List<String> skippedReasons = new ArrayList<>();
         List<ImportFuelCsvResponse.ImportedRow> importedRows = new ArrayList<>();
 
         for (ParsedRow row : rows) {
+            String odoKey = odometerKey(row.recordDate(), row.odometerKm());
+            String amountKey = amountKey(row.recordDate(), row.volumeL(), row.totalCost());
+            if ((odoKey != null && seenOdometerKeys.contains(odoKey))
+                || (amountKey != null && seenAmountKeys.contains(amountKey))) {
+                duplicates++;
+                continue;
+            }
             try {
                 FuelRecord r = FuelRecord.builder()
                     .userId(userId)
@@ -266,6 +289,9 @@ public class FuelRecordService {
                     .build();
                 // M1: 每行独立事务（REQUIRES_NEW + saveAndFlush），失败只跳过这一行
                 r = importRowWriter.save(r);
+                // 只在落库成功后记入索引，避免失败行把后面的同内容行误判成重复
+                rememberKeys(seenOdometerKeys, seenAmountKeys,
+                    r.getRecordDate(), r.getOdometerKm(), r.getVolumeL(), r.getTotalCost());
                 imported++;
                 importedRows.add(new ImportFuelCsvResponse.ImportedRow(
                     r.getId(), r.getRecordDate().toString(), r.getOdometerKm().toPlainString()
@@ -279,9 +305,34 @@ public class FuelRecordService {
             }
         }
 
-        log.info("CSV 导入: userId={}, vehicleId={}, file={}, total={}, imported={}, skipped={}",
-            userId, vehicleId, file.getOriginalFilename(), rows.size(), imported, skipped);
+        log.info("CSV 导入: userId={}, vehicleId={}, file={}, total={}, imported={}, duplicates={}, skipped={}",
+            userId, vehicleId, file.getOriginalFilename(), rows.size(), imported, duplicates, skipped);
 
-        return new ImportFuelCsvResponse(rows.size(), imported, skipped, skippedReasons, importedRows);
+        return new ImportFuelCsvResponse(rows.size(), imported, duplicates, skipped, skippedReasons, importedRows);
+    }
+
+    private static void rememberKeys(Set<String> odoKeys, Set<String> amountKeys,
+                                     java.time.LocalDate date, BigDecimal odometerKm,
+                                     BigDecimal volumeL, BigDecimal totalCost) {
+        String odoKey = odometerKey(date, odometerKm);
+        if (odoKey != null) odoKeys.add(odoKey);
+        String amountKey = amountKey(date, volumeL, totalCost);
+        if (amountKey != null) amountKeys.add(amountKey);
+    }
+
+    /** 查重键 1：日期 + 里程（数值相等，忽略精度） */
+    private static String odometerKey(java.time.LocalDate date, BigDecimal odometerKm) {
+        if (date == null || odometerKm == null) return null;
+        return date + "|" + normalizeNumber(odometerKm);
+    }
+
+    /** 查重键 2：日期 + 油量 + 总价（数值相等，忽略精度） */
+    private static String amountKey(java.time.LocalDate date, BigDecimal volumeL, BigDecimal totalCost) {
+        if (date == null || volumeL == null || totalCost == null) return null;
+        return date + "|" + normalizeNumber(volumeL) + "|" + normalizeNumber(totalCost);
+    }
+
+    private static String normalizeNumber(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 }

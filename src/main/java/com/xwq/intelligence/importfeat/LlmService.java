@@ -2,6 +2,8 @@ package com.xwq.intelligence.importfeat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.importfeat.dto.ImportCandidate;
@@ -13,7 +15,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 
 /**
@@ -34,6 +43,16 @@ public class LlmService {
 
     @Value("${app.import.llm.enabled:false}")
     private boolean enabled;
+
+    /** 视觉 OCR 直连 OpenAI 兼容端点所用的配置（密钥只在请求头里使用，绝不打印） */
+    @Value("${spring.ai.openai.base-url:https://api.minimaxi.com/v1}")
+    private String openaiBaseUrl;
+
+    @Value("${spring.ai.openai.api-key:}")
+    private String openaiApiKey;
+
+    @Value("${spring.ai.openai.chat.options.model:MiniMax-M3}")
+    private String openaiModel;
 
     public LlmService(ChatModel chatModel) {
         this.chatModel = chatModel;
@@ -134,6 +153,142 @@ public class LlmService {
             log.warn("LLM 调用失败: {}", detail, e);
             throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + detail, e);
         }
+    }
+
+    /**
+     * 图片 OCR：把图片里的所有文字按原样逐行转写出来。
+     *
+     * <p>与 {@link #complete} 不同，这里直接用 {@link HttpClient} 向
+     * {@code ${spring.ai.openai.base-url}/chat/completions} 发多模态请求（Spring AI 的
+     * ChatModel 默认是纯文本调用）。模型返回里的 {@code <think>...</think>} 思考块会被剥掉。</p>
+     *
+     * @param imageBytes 图片字节
+     * @param mimeType   图片 MIME（如 image/png、image/jpeg）
+     * @return 识别出的纯文本（非空）
+     * @throws BusinessException 未启用/无密钥/调用失败/返回为空（code=LLM_CALL_FAILED）
+     */
+    public String visionOcr(byte[] imageBytes, String mimeType) {
+        if (!enabled || openaiApiKey == null || openaiApiKey.isBlank()) {
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "LLM 未启用，无法识别图片");
+        }
+        if (imageBytes == null || imageBytes.length == 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "图片内容为空");
+        }
+        String mime = (mimeType == null || mimeType.isBlank()) ? "image/png" : mimeType.trim();
+
+        String body;
+        try {
+            ObjectNode root = MAPPER.createObjectNode();
+            root.put("model", openaiModel);
+            ArrayNode messages = root.putArray("messages");
+            ObjectNode msg = messages.addObject();
+            msg.put("role", "user");
+            ArrayNode content = msg.putArray("content");
+            ObjectNode textPart = content.addObject();
+            textPart.put("type", "text");
+            textPart.put("text", "请把图片中的所有文字按原样逐行转写出来，不要解释，不要加任何前后缀。");
+            ObjectNode imagePart = content.addObject();
+            imagePart.put("type", "image_url");
+            imagePart.putObject("image_url")
+                .put("url", "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(imageBytes));
+            root.put("max_tokens", 1024);
+            body = MAPPER.writeValueAsString(root);
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：无法构造请求体", e);
+        }
+
+        String url = baseUrlOrDefault() + "/chat/completions";
+        HttpClient client = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
+        HttpRequest request;
+        try {
+            request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(60))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + openaiApiKey)
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + safeDetail(e.getMessage()), e);
+        }
+
+        try {
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            String raw = response.body();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                String detail = extractFromJsonBody(raw);
+                if (detail == null || detail.isBlank()) detail = "HTTP " + response.statusCode();
+                log.warn("视觉模型调用失败: HTTP {}", response.statusCode());
+                throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + safeDetail(detail));
+            }
+            JsonNode root;
+            try {
+                root = MAPPER.readTree(raw == null ? "" : raw);
+            } catch (Exception e) {
+                throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：响应不是合法 JSON");
+            }
+            if (root == null) {
+                throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：模型没有返回内容");
+            }
+            if (root.has("error") || root.has("base_resp")) {
+                String err = readErrorMessage(root);
+                if (err != null && !err.isBlank()) {
+                    log.warn("视觉模型返回错误: {}", err);
+                    throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + safeDetail(err));
+                }
+            }
+            String content = extractChoiceContent(root);
+            String cleaned = content == null ? "" : content.replaceAll("(?s)<think>.*?</think>", "").trim();
+            if (cleaned.isEmpty()) {
+                throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：模型返回了空内容");
+            }
+            return cleaned;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：请求被中断", e);
+        } catch (Exception e) {
+            log.warn("视觉模型调用异常: {}", safeDetail(e.getMessage()));
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + safeDetail(e.getMessage()), e);
+        }
+    }
+
+    /** 取 choices[0].message.content（兼容 content 为字符串或文本分片数组两种形态） */
+    private static String extractChoiceContent(JsonNode root) {
+        JsonNode choices = root.path("choices");
+        if (!choices.isArray() || choices.size() == 0) return null;
+        JsonNode content = choices.path(0).path("message").path("content");
+        if (content.isMissingNode() || content.isNull()) return null;
+        if (content.isArray()) {
+            StringBuilder sb = new StringBuilder();
+            for (JsonNode part : content) {
+                String t = textOrNull(part.isObject() ? part.get("text") : part);
+                if (t != null) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(t);
+                }
+            }
+            return sb.toString();
+        }
+        return content.asText();
+    }
+
+    private String baseUrlOrDefault() {
+        String b = (openaiBaseUrl == null || openaiBaseUrl.isBlank())
+            ? "https://api.minimaxi.com/v1" : openaiBaseUrl.trim();
+        while (b.endsWith("/")) {
+            b = b.substring(0, b.length() - 1);
+        }
+        return b;
+    }
+
+    /** 错误摘要：压成单行并截断，避免把超长响应体写进 message/日志 */
+    private static String safeDetail(String s) {
+        if (s == null || s.isBlank()) return "";
+        String t = s.replaceAll("\\s+", " ").trim();
+        return t.length() > 300 ? t.substring(0, 300) : t;
     }
 
     /**

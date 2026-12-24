@@ -2,6 +2,12 @@ spring:
   application:
     name: intelligence
 
+  # 记账图片 OCR 最多允许 8MB，这里给 Servlet 多部分上传留出余量（默认仅 1MB）
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 12MB
+
   # DataSource: 默认连 NAS 上的 MySQL（参考 docker-compose.yml 里的 dev_db 库）
   # 切换环境时通过环境变量覆盖即可
   datasource:

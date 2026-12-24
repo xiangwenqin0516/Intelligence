@@ -2,6 +2,8 @@ package com.xwq.intelligence.plan;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.xwq.intelligence.docwallet.DocCardService;
+import com.xwq.intelligence.docwallet.dto.DocCardResponse;
 import com.xwq.intelligence.expense.Expense;
 import com.xwq.intelligence.expense.ExpenseRepository;
 import com.xwq.intelligence.fuel.Vehicle;
@@ -9,6 +11,8 @@ import com.xwq.intelligence.fuel.VehicleRepository;
 import com.xwq.intelligence.plan.dto.MaintenancePlanResponse;
 import com.xwq.intelligence.plan.dto.RecurringBillResponse;
 import com.xwq.intelligence.plan.dto.TodoBoardResponse;
+import com.xwq.intelligence.subscription.SubscriptionService;
+import com.xwq.intelligence.subscription.dto.SubscriptionResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 待办看板：把「用户手动待办 + 周期账单 + 车辆保险到期 + 保养计划」聚合成一个按紧急程度排好序的列表。
+ * 待办看板：把「用户手动待办 + 周期账单 + 车辆保险到期 + 保养计划 + 订阅续费 + 证件到期」聚合成一个按紧急程度排好序的列表。
  * <p>周期账单在这里顺带物化（到期的自动入账）。</p>
  */
 @Service
@@ -38,6 +42,8 @@ public class TodoBoardService {
     private final MaintenancePlanService planService;
     private final VehicleRepository vehicleRepository;
     private final ExpenseRepository expenseRepository;
+    private final SubscriptionService subscriptionService;
+    private final DocCardService docCardService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Transactional
@@ -88,6 +94,31 @@ public class TodoBoardService {
             items.add(new TodoBoardResponse.Item(
                 "MAINTENANCE", p.id(), p.vehicleName() + " · " + p.name(), sub,
                 p.nextDueDate(), p.daysLeft(), p.status(), "VEHICLE"
+            ));
+        }
+
+        // 5. 订阅与会员（已启用、有下次续费日、且进入提醒窗口）
+        for (SubscriptionResponse s : subscriptionService.list(userId)) {
+            if (!s.enabled() || s.nextRenewAt() == null || s.daysLeft() == null) continue;
+            if (s.daysLeft() > s.remindDays()) continue;
+            String sub = "¥ " + (s.amount() == null ? "0" : s.amount().toPlainString())
+                + " · " + SubscriptionService.cycleLabel(s.cycle())
+                + (s.autoRenew() ? " · 自动续费" : "");
+            items.add(new TodoBoardResponse.Item(
+                "SUBSCRIPTION", s.id(), s.name(), sub, s.nextRenewAt(), s.daysLeft(),
+                TodoService.statusOf(s.daysLeft(), s.remindDays()), "SUBSCRIPTION"
+            ));
+        }
+
+        // 6. 证件到期（已启用、有到期日、且进入提醒窗口）
+        for (DocCardResponse c : docCardService.list(userId)) {
+            if (!c.enabled() || c.expiresAt() == null || c.daysLeft() == null) continue;
+            if (c.daysLeft() > c.remindDays()) continue;
+            String holder = c.holderName() == null || c.holderName().isBlank() ? "" : " · " + c.holderName();
+            String sub = c.docTypeLabel() + holder;
+            items.add(new TodoBoardResponse.Item(
+                "DOCUMENT", c.id(), c.name(), sub, c.expiresAt(), c.daysLeft(),
+                TodoService.statusOf(c.daysLeft(), c.remindDays()), "DOCUMENT"
             ));
         }
 

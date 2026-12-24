@@ -7,13 +7,15 @@ import java.util.List;
  *
  * @param totalRows   解析出的总行数（不含 header）
  * @param imported    实际成功导入数
- * @param skipped     跳过的行数
+ * @param duplicates  因重复（同日期 + 同里程，或同日期 + 同油量 + 同金额）而跳过的行数（不计入 imported / skipped）
+ * @param skipped     其他失败跳过的行数
  * @param skippedReasons 跳过原因（按行号定位）
  * @param importedRows 已导入记录的关键信息（id/日期/里程）
  */
 public record ImportFuelCsvResponse(
     int totalRows,
     int imported,
+    int duplicates,
     int skipped,
     List<String> skippedReasons,
     List<ImportedRow> importedRows
