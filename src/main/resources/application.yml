@@ -38,7 +38,9 @@ spring:
   # Spring AI - 用 OpenAI 兼容模式调 MiniMax
   ai:
     openai:
-      api-key: ${MINIMAX_API_KEY:}
+      # 优先读新变量 MINIMAX_LLM_API_KEY，其次兼容旧变量 MINIMAX_API_KEY
+      # （NAS 容器无法重建时，由 deploy/nas-deploy.py 把 .env 的 key 烘进 jar 作为兜底默认值）
+      api-key: ${MINIMAX_LLM_API_KEY:${MINIMAX_API_KEY:}}
       base-url: ${MINIMAX_BASE_URL:https://api.minimaxi.com/v1}
       chat:
         options:
@@ -59,7 +61,10 @@ app:
     enabled: true
     max-text-length-kb: 64
     llm:
-      enabled: ${LLM_ENABLED:false}
+      # 用 MINIMAX_LLM_ENABLED 而不是旧的 LLM_ENABLED：
+      # NAS 上运行中的容器环境变量在创建时就固化了（旧 compose 把 LLM_ENABLED 硬编码成 false），
+      # 容器不重建就改不动；换变量名后可以由 jar 内默认值直接开启。
+      enabled: ${MINIMAX_LLM_ENABLED:true}
       timeout-seconds: 30
   wx:
     # 微信小程序 AppID / AppSecret（微信公众平台 -> 开发管理 -> 开发设置）

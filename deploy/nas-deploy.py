@@ -180,6 +180,7 @@ def patch_jar(pkg_dir, env_path, log=print):
     if not app_id or not app_secret:
         log("  [patch] WX_APP_ID / WX_APP_SECRET not found in %s, skipped" % env_path)
         return False
+    llm_key = vals.get("MINIMAX_LLM_API_KEY") or vals.get("MINIMAX_API_KEY")
 
     target = "BOOT-INF/classes/application.yml"
     tmp = jar + ".patched"
@@ -193,6 +194,13 @@ def patch_jar(pkg_dir, env_path, log=print):
             ("app-id: ${WX_APP_ID:}", "app-id: ${WX_APP_ID:%s}" % app_id),
             ("app-secret: ${WX_APP_SECRET:}", "app-secret: ${WX_APP_SECRET:%s}" % app_secret),
         ]
+        if llm_key:
+            # 运行中的容器环境变量在创建时就固化了，MINIMAX_API_KEY 可能还是旧值甚至无效；
+            # 把 .env 里的有效 key 烘进 jar 作为兜底默认值（MINIMAX_LLM_API_KEY 优先）。
+            pairs.append((
+                "api-key: ${MINIMAX_LLM_API_KEY:${MINIMAX_API_KEY:}}",
+                "api-key: ${MINIMAX_LLM_API_KEY:%s}" % llm_key,
+            ))
         missing = [p for p, _ in pairs if p not in text]
         if missing:
             log("  [patch] placeholder not found (%s), jar left untouched" % missing)
@@ -210,8 +218,11 @@ def patch_jar(pkg_dir, env_path, log=print):
         # 用本次 .env 里的值校验（原先硬编码了某个 AppID，换小程序就会误报）
         patched = z.read(target).decode("utf-8")
         assert app_id in patched and app_secret in patched, "wx credentials not patched"
+        if llm_key:
+            assert llm_key in patched, "llm api key not patched"
     os.replace(tmp, jar)
-    log("  [patch] %s: wx credentials baked in as fallback defaults" % jar)
+    log("  [patch] %s: wx credentials%s baked in as fallback defaults" % (
+        jar, " + llm api key" if llm_key else ""))
     return True
 
 

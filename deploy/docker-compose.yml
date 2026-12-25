@@ -40,6 +40,8 @@ services:
       APP_CORS_ALLOWED_ORIGINS: "${APP_CORS_ALLOWED_ORIGINS:-http://192.168.31.215:8888}"
       # ===== LLM（默认关闭，避免泄露本地 key）=====
       MINIMAX_API_KEY: "${MINIMAX_API_KEY:-}"
+      MINIMAX_LLM_API_KEY: "${MINIMAX_LLM_API_KEY:-}"
+      MINIMAX_LLM_ENABLED: "${MINIMAX_LLM_ENABLED:-true}"
       MINIMAX_BASE_URL: "https://api.minimaxi.com/v1"
       MINIMAX_MODEL: "MINIMAX-M3"
       # 与 deploy/.env 的 LLM_ENABLED 保持一致（原来硬编码 false，.env 里写 true 也不生效）
