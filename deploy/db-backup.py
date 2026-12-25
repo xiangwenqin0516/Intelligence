@@ -19,6 +19,7 @@ vault ciphertext, so it must never be committed to git.
 Usage
 -----
     python deploy/db-backup.py
+    python deploy/db-backup.py --keep-days 10          # 每日定时任务用：保留最近 10 天
     python deploy/db-backup.py --out D:/backups --keep 14
     python deploy/db-backup.py --no-gzip --tag manual
 """
@@ -186,7 +187,7 @@ class _GzWriter(object):
 
 
 def dump_database(env_path=DEFAULT_ENV, out_dir=DEFAULT_OUT, gz=True, tag=None,
-                  keep=0, on_log=print):
+                  keep=0, keep_days=0, on_log=print):
     """Dump the whole database to a SQL file.  Returns a summary dict."""
     t0 = perf_counter()
     env = read_env(env_path)
@@ -296,13 +297,30 @@ def dump_database(env_path=DEFAULT_ENV, out_dir=DEFAULT_OUT, gz=True, tag=None,
         for f in old[keep:]:
             os.remove(os.path.join(out_dir, f))
             pruned.append(f)
+    pruned_by_age = []
+    if keep_days and keep_days > 0:
+        # 只按「自动备份」的文件名时间戳计算保留期；带 tag（manual / prerestore）的不动
+        auto_pat = re.compile(r"^" + re.escape(db) + r"_(\d{8}-\d{6})\.sql(?:\.gz)?$")
+        cutoff = ts - timedelta(days=keep_days)
+        for f in sorted(os.listdir(out_dir)):
+            m = auto_pat.match(f)
+            if not m:
+                continue
+            try:
+                fts = datetime.strptime(m.group(1), "%Y%m%d-%H%M%S")
+            except ValueError:
+                continue
+            if fts < cutoff:
+                os.remove(os.path.join(out_dir, f))
+                pruned_by_age.append(f)
 
     summary = {
         "path": path, "bytes": size, "sha256": h.hexdigest(), "db": db,
         "tables": len(tables), "rows": total_rows, "row_counts": row_counts,
         "not_dumped": {"views": n_views, "triggers": n_triggers,
                        "routines": n_routines, "events": n_events},
-        "pruned": pruned, "seconds": round(perf_counter() - t0, 2),
+        "pruned": pruned, "pruned_by_age": pruned_by_age,
+        "seconds": round(perf_counter() - t0, 2),
     }
     if on_log:
         on_log("backup OK: %s" % path)
@@ -313,6 +331,9 @@ def dump_database(env_path=DEFAULT_ENV, out_dir=DEFAULT_OUT, gz=True, tag=None,
                    % (n_views, n_triggers, n_routines, n_events))
         if pruned:
             on_log("  pruned %d old backup(s): %s" % (len(pruned), ", ".join(pruned)))
+        if pruned_by_age:
+            on_log("  pruned %d backup(s) older than %d day(s): %s"
+                   % (len(pruned_by_age), keep_days, ", ".join(pruned_by_age)))
         on_log("  %.2fs" % summary["seconds"])
     return summary
 
@@ -324,17 +345,40 @@ def main():
     ap.add_argument("--no-gzip", action="store_true", help="write plain .sql instead of .sql.gz")
     ap.add_argument("--tag", default=None, help="optional tag in the file name, e.g. manual / prerestore")
     ap.add_argument("--keep", type=int, default=0, help="keep only the newest N backups (0 = keep all)")
+    ap.add_argument("--keep-days", type=int, default=0, metavar="DAYS",
+                    help="delete automatic backups older than DAYS days (tagged manual/prerestore files are kept)")
+    ap.add_argument("--log", default=None, metavar="FILE",
+                    help="also append the log lines (with timestamps) to FILE")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
+    log_fh = None
+
+    def emit(msg):
+        if args.quiet and log_fh is None:
+            return
+        print(msg)
+        if log_fh is not None:
+            log_fh.write("[%s] %s\n" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg))
+            log_fh.flush()
+
     try:
+        if args.log:
+            os.makedirs(os.path.dirname(os.path.abspath(args.log)), exist_ok=True)
+            log_fh = open(args.log, "a", encoding="utf-8")
         dump_database(args.env, args.out, gz=not args.no_gzip, tag=args.tag,
-                      keep=args.keep, on_log=None if args.quiet else print)
+                      keep=args.keep, keep_days=args.keep_days, on_log=emit)
     except SystemExit:
         raise
     except Exception as e:
-        print("backup FAILED: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        msg = "backup FAILED: %s: %s" % (type(e).__name__, e)
+        print(msg, file=sys.stderr)
+        if log_fh is not None:
+            log_fh.write("[%s] %s\n" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg))
         return 1
+    finally:
+        if log_fh is not None:
+            log_fh.close()
     return 0
 
 

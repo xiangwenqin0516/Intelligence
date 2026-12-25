@@ -161,3 +161,22 @@ python deploy/db-restore.py <file> --yes --stop-backend --token ugpoa_v1....
 ```
 
 说明：只备份 `dev_db` 这一个库（`dev` 账号没有全局权限，不含账号/权限）；不包含视图/触发器/存储过程/事件（当前库为 0，脚本会在头部标注）；恢复不会删除库里"备份之后新建的表"，会在输出里列出来。
+
+### 每天自动备份（本机 Windows 计划任务）
+
+任务名 `Treasure DB Daily Backup`：每天 03:00 以当前用户身份执行
+
+```
+C:\windows\py.exe -3 D:\Code\GitCode\Intelligence\deploy\db-backup.py --keep-days 10 --log D:\Code\GitCode\Intelligence\deploy\db-backups\backup.log
+```
+
+- `--keep-days 10`：删除文件名时间戳早于「现在 − 10 天」的**自动备份** `dev_db_YYYYMMDD-HHMMSS.sql.gz`，只保留最近 10 天；带 `--tag`（`manual` / `prerestore`）的文件不参与自动清理，需要手工删。
+- `--log`：每次备份结果追加到 `deploy/db-backups/backup.log`（成功/失败都会记）。
+- 运维命令：
+  ```powershell
+  schtasks /Query /TN "Treasure DB Daily Backup" /V /FO LIST   # 查看下次/上次运行、Last Result
+  schtasks /Run /TN "Treasure DB Daily Backup"                 # 立即跑一次
+  schtasks /Change /TN "Treasure DB Daily Backup" /ST 03:30    # 改时间
+  schtasks /Delete /TN "Treasure DB Daily Backup" /F           # 删除任务
+  ```
+- 限制：任务为 Interactive only（当前用户需处于登录会话；锁屏不影响，重启后停在登录界面则不会运行）；备份只落在本机 `deploy/db-backups/`，暂无异地 / NAS 副本。
