@@ -164,7 +164,10 @@ python deploy/db-restore.py <file> --yes --stop-backend --token ugpoa_v1....
 
 ### 每天自动备份（本机 Windows 计划任务）
 
-任务名 `Treasure DB Daily Backup`：每天 03:00 以当前用户身份执行
+任务名 `Treasure DB Daily Backup`，两个触发器，都以当前用户身份执行同一命令：
+
+- 登录后 5 分钟（LogonTrigger，Delay = PT5M，`PARADIS\xxx84`）—— 等价于「开机后 5 分钟」，因为任务需要登录会话；
+- 每天 03:00（CalendarTrigger）。
 
 ```
 C:\windows\py.exe -3 D:\Code\GitCode\Intelligence\deploy\db-backup.py --keep-days 10 --log D:\Code\GitCode\Intelligence\deploy\db-backups\backup.log
@@ -176,7 +179,7 @@ C:\windows\py.exe -3 D:\Code\GitCode\Intelligence\deploy\db-backup.py --keep-day
   ```powershell
   schtasks /Query /TN "Treasure DB Daily Backup" /V /FO LIST   # 查看下次/上次运行、Last Result
   schtasks /Run /TN "Treasure DB Daily Backup"                 # 立即跑一次
-  schtasks /Change /TN "Treasure DB Daily Backup" /ST 03:30    # 改时间
+  schtasks /Change /TN "Treasure DB Daily Backup" /ST 03:30    # 改每日触发时间（登录后 5 分钟的触发器不受影响）
   schtasks /Delete /TN "Treasure DB Daily Backup" /F           # 删除任务
   ```
 - 限制：任务为 Interactive only（当前用户需处于登录会话；锁屏不影响，重启后停在登录界面则不会运行）；备份只落在本机 `deploy/db-backups/`，暂无异地 / NAS 副本。
