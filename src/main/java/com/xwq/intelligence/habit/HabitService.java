@@ -104,7 +104,7 @@ public class HabitService {
         if (req.sortOrder() != null) h.setSortOrder(req.sortOrder());
         if (req.archived() != null) h.setArchived(req.archived());
         h = habitRepository.save(h);
-        return toResponse(h, LocalDate.now(), Map.of());
+        return toResponse(h, LocalDate.now(), loadStats(userId, LocalDate.now()));
     }
 
     /** 删除习惯，同时删除该习惯的全部打卡记录 */
