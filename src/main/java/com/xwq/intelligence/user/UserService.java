@@ -51,7 +51,12 @@ public class UserService {
         "recurring_bills",
         "maintenance_plans",
         "subscriptions",
-        "doc_cards"
+        "doc_cards",
+        // F1 习惯打卡 + F2a 提醒推送化：同样带 user_id，删用户时必须一并清理
+        "habits",
+        "habit_checkins",
+        "reminder_push_log",
+        "reminder_subscriptions"
     );
 
     private final UserRepository userRepository;
