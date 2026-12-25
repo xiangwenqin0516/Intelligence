@@ -24,9 +24,9 @@ Safety rails
 
 Usage
 -----
-    python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191500.sql.gz --dry-run
-    python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191500.sql.gz --rehearse
-    python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191500.sql.gz
+    python deploy/db-restore.py D:/data/db_backup/dev_db_20261225-191500.sql.gz --dry-run
+    python deploy/db-restore.py D:/data/db_backup/dev_db_20261225-191500.sql.gz --rehearse
+    python deploy/db-restore.py D:/data/db_backup/dev_db_20261225-191500.sql.gz
     python deploy/db-restore.py <file> --yes --stop-backend --token ugpoa_v1...
 """
 
@@ -41,7 +41,7 @@ from time import perf_counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ENV = os.path.join(HERE, ".env")
-DEFAULT_BACKUP_DIR = os.path.join(HERE, "db-backups")
+DEFAULT_BACKUP_DIR = r"D:\data\db_backup"
 REHEARSE_PREFIX = "__rst_test_"
 HEADER_MARK = "-- Treasure Box SQL dump"
 FOOTER_MARK = "-- Dump completed"

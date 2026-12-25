@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Logical backup for the Treasure Box MySQL database (dev_db).
+r"""Logical backup for the Treasure Box MySQL database (dev_db).
 
 Why not mysqldump
 -----------------
@@ -12,9 +12,9 @@ the schema + rows through pymysql and writes a mysqldump-equivalent plain SQL
 dump: DROP TABLE + CREATE TABLE + batched INSERTs, wrapped in a consistent
 InnoDB snapshot.
 
-Output: ``deploy/db-backups/<db>_<YYYYMMDD-HHMMSS>.sql.gz`` by default
-(gzip; ``--no-gzip`` writes plain .sql).  The dump contains user data and
-vault ciphertext, so it must never be committed to git.
+Output: ``D:\data\db_backup\<db>_<YYYYMMDD-HHMMSS>.sql.gz`` by default
+(gzip; ``--no-gzip`` writes plain .sql; ``--out`` overrides the directory).
+The dump contains user data and vault ciphertext, so keep it out of git.
 
 Usage
 -----
@@ -40,7 +40,8 @@ import pymysql
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ENV = os.path.join(HERE, ".env")
-DEFAULT_OUT = os.path.join(HERE, "db-backups")
+# 备份落地目录（仓库外，避免混进 git；可用 --out 覆盖）
+DEFAULT_OUT = r"D:\data\db_backup"
 HEADER_MARK = "-- Treasure Box SQL dump v1"
 FOOTER_MARK = "-- Dump completed"
 ROWS_PER_INSERT = 50
@@ -341,7 +342,7 @@ def dump_database(env_path=DEFAULT_ENV, out_dir=DEFAULT_OUT, gz=True, tag=None,
 def main():
     ap = argparse.ArgumentParser(description="Logical backup of the Treasure Box MySQL database")
     ap.add_argument("--env", default=DEFAULT_ENV, help="path to deploy/.env (default: next to this script)")
-    ap.add_argument("--out", default=DEFAULT_OUT, help="backup directory (default: deploy/db-backups)")
+    ap.add_argument("--out", default=DEFAULT_OUT, help="backup directory (default: D:\\data\\db_backup)")
     ap.add_argument("--no-gzip", action="store_true", help="write plain .sql instead of .sql.gz")
     ap.add_argument("--tag", default=None, help="optional tag in the file name, e.g. manual / prerestore")
     ap.add_argument("--keep", type=int, default=0, help="keep only the newest N backups (0 = keep all)")

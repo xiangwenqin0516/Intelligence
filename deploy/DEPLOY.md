@@ -144,18 +144,19 @@ A: 部署一个 nginx 反向代理容器，配置 SSL 证书，把 443 转 80。
 NAS 账号是 nologin、OpenCLI 没有 exec，也没装 mysql 客户端，所以走 `dev_db` 的 `dev` 账号（有 `dev_db.*` 全部权限）从本机直连 3306 做逻辑备份，使用 `db-backup.py` / `db-restore.py`（pymysql，生成 mysqldump 等价的 DROP TABLE + CREATE TABLE + 批量 INSERT 的 .sql.gz）。
 
 ```powershell
-# 备份：输出到 deploy/db-backups/<db>_<YYYYMMDD-HHMMSS>.sql.gz（该目录已 gitignore，含用户数据和密文，禁止入库）
+# 备份：默认输出到 D:\data\db_backup\<db>_<YYYYMMDD-HHMMSS>.sql.gz（仓库外的独立目录，含用户数据和密文，禁止入库/外传）
 python deploy/db-backup.py
 python deploy/db-backup.py --keep 14           # 只保留最新 14 份
 python deploy/db-backup.py --tag manual        # 文件名带标签
+python deploy/db-backup.py --out D:\other_dir  # 覆盖输出目录
 
 # 恢复前先验证备份能还原（影子表 __rst_test_* 回放 + 行数比对，然后自动删掉，不动真实表）
-python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz --dry-run
-python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz --rehearse
-python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz --rehearse --env deploy/.env
+python deploy/db-restore.py D:\data\db_backup\dev_db_20261225-192706.sql.gz --dry-run
+python deploy/db-restore.py D:\data\db_backup\dev_db_20261225-192706.sql.gz --rehearse
+python deploy/db-restore.py D:\data\db_backup\dev_db_20261225-192706.sql.gz --rehearse --env deploy/.env
 
-# 真正恢复：默认会先自动做一份 dev_db_prerestore_*.sql.gz 快照，并要求手动输入库名确认
-python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz
+# 真正恢复：默认会先自动做一份 dev_db_prerestore_*.sql.gz 快照（同样落在 D:\data\db_backup），并要求手动输入库名确认
+python deploy/db-restore.py D:\data\db_backup\dev_db_20261225-192706.sql.gz
 # 一口气停后端→恢复→起后端（OpenCLI 令牌从 --token 或 UG_TOKEN 取）
 python deploy/db-restore.py <file> --yes --stop-backend --token ugpoa_v1....
 ```
@@ -170,11 +171,12 @@ python deploy/db-restore.py <file> --yes --stop-backend --token ugpoa_v1....
 - 每天 03:00（CalendarTrigger）。
 
 ```
-C:\windows\py.exe -3 D:\Code\GitCode\Intelligence\deploy\db-backup.py --keep-days 10 --log D:\Code\GitCode\Intelligence\deploy\db-backups\backup.log
+C:\windows\py.exe -3 D:\Code\GitCode\Intelligence\deploy\db-backup.py --out D:\data\db_backup --keep-days 10 --log D:\data\db_backup\backup.log
 ```
 
+- `--out D:\data\db_backup`：备份与日志统一落在 `D:\data\db_backup\`。
 - `--keep-days 10`：删除文件名时间戳早于「现在 − 10 天」的**自动备份** `dev_db_YYYYMMDD-HHMMSS.sql.gz`，只保留最近 10 天；带 `--tag`（`manual` / `prerestore`）的文件不参与自动清理，需要手工删。
-- `--log`：每次备份结果追加到 `deploy/db-backups/backup.log`（成功/失败都会记）。
+- `--log`：每次备份结果追加到 `D:\data\db_backup\backup.log`（成功/失败都会记）。
 - 运维命令：
   ```powershell
   schtasks /Query /TN "Treasure DB Daily Backup" /V /FO LIST   # 查看下次/上次运行、Last Result
@@ -182,4 +184,4 @@ C:\windows\py.exe -3 D:\Code\GitCode\Intelligence\deploy\db-backup.py --keep-day
   schtasks /Change /TN "Treasure DB Daily Backup" /ST 03:30    # 改每日触发时间（登录后 5 分钟的触发器不受影响）
   schtasks /Delete /TN "Treasure DB Daily Backup" /F           # 删除任务
   ```
-- 限制：任务为 Interactive only（当前用户需处于登录会话；锁屏不影响，重启后停在登录界面则不会运行）；备份只落在本机 `deploy/db-backups/`，暂无异地 / NAS 副本。
+- 限制：任务为 Interactive only（当前用户需处于登录会话；锁屏不影响，重启后停在登录界面则不会运行）；备份只落在本机 `D:\data\db_backup\`，暂无异地 / NAS 副本。
