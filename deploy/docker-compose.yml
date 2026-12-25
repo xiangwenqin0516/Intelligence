@@ -38,14 +38,14 @@ services:
       # 前端在 http://192.168.31.215:8888，需要加进白名单
       # 多 origin 用英文逗号分隔；如果用 https 或换端口，也要更新这里
       APP_CORS_ALLOWED_ORIGINS: "${APP_CORS_ALLOWED_ORIGINS:-http://192.168.31.215:8888}"
-      # ===== LLM（默认关闭，避免泄露本地 key）=====
+      # ===== LLM =====
+      # 注意：旧的 LLM_ENABLED 已不再被应用读取（改用 MINIMAX_LLM_ENABLED），
+      # 因为运行中的容器环境变量在创建时固化，改 compose 不重建容器是不生效的。
       MINIMAX_API_KEY: "${MINIMAX_API_KEY:-}"
       MINIMAX_LLM_API_KEY: "${MINIMAX_LLM_API_KEY:-}"
       MINIMAX_LLM_ENABLED: "${MINIMAX_LLM_ENABLED:-true}"
       MINIMAX_BASE_URL: "https://api.minimaxi.com/v1"
       MINIMAX_MODEL: "MINIMAX-M3"
-      # 与 deploy/.env 的 LLM_ENABLED 保持一致（原来硬编码 false，.env 里写 true 也不生效）
-      LLM_ENABLED: "${LLM_ENABLED:-false}"
       # ===== 微信小程序登录（AppID / AppSecret）=====
       # 不配置时 /api/auth/wx-login 返回 WX_NOT_CONFIGURED，只能用账号密码登录
       WX_APP_ID: "${WX_APP_ID:-}"
