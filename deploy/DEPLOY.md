@@ -139,12 +139,25 @@ A: 改 nginx.conf 里 `listen 80` 改成 8080 之类 + 同步改 .env 里的 APP
 **Q: 想加 HTTPS？**
 A: 部署一个 nginx 反向代理容器，配置 SSL 证书，把 443 转 80。绿联 NAS 自带"反向代理"应用也能做。
 
-## 数据备份
+## 数据备份 / 恢复
 
-定期备份 MySQL（dev_db 库）：
-```bash
-# 在 NAS 上
-docker exec treasure-mysql sh -c 'exec mysqldump dev_db -uroot -p"$MYSQL_ROOT_PASSWORD"' > backup-$(date +%Y%m%d).sql
+NAS 账号是 nologin、OpenCLI 没有 exec，也没装 mysql 客户端，所以走 `dev_db` 的 `dev` 账号（有 `dev_db.*` 全部权限）从本机直连 3306 做逻辑备份，使用 `db-backup.py` / `db-restore.py`（pymysql，生成 mysqldump 等价的 DROP TABLE + CREATE TABLE + 批量 INSERT 的 .sql.gz）。
+
+```powershell
+# 备份：输出到 deploy/db-backups/<db>_<YYYYMMDD-HHMMSS>.sql.gz（该目录已 gitignore，含用户数据和密文，禁止入库）
+python deploy/db-backup.py
+python deploy/db-backup.py --keep 14           # 只保留最新 14 份
+python deploy/db-backup.py --tag manual        # 文件名带标签
+
+# 恢复前先验证备份能还原（影子表 __rst_test_* 回放 + 行数比对，然后自动删掉，不动真实表）
+python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz --dry-run
+python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz --rehearse
+python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz --rehearse --env deploy/.env
+
+# 真正恢复：默认会先自动做一份 dev_db_prerestore_*.sql.gz 快照，并要求手动输入库名确认
+python deploy/db-restore.py deploy/db-backups/dev_db_20261225-191136.sql.gz
+# 一口气停后端→恢复→起后端（OpenCLI 令牌从 --token 或 UG_TOKEN 取）
+python deploy/db-restore.py <file> --yes --stop-backend --token ugpoa_v1....
 ```
 
-绿联 NAS 也支持"计划任务"自动备份 Docker 卷。
+说明：只备份 `dev_db` 这一个库（`dev` 账号没有全局权限，不含账号/权限）；不包含视图/触发器/存储过程/事件（当前库为 0，脚本会在头部标注）；恢复不会删除库里"备份之后新建的表"，会在输出里列出来。
