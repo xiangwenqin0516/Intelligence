@@ -53,7 +53,8 @@ public class LoginAttemptService {
         if (userId == null) {
             return;
         }
-        userRepository.findById(userId).ifPresent(user -> {
+        // H11: 行锁读取，串行化并发失败请求的读-改-写，避免计数（或锁定）互相覆盖
+        userRepository.findByIdForUpdate(userId).ifPresent(user -> {
             int attempts = (user.getFailedAttempts() == null ? 0 : user.getFailedAttempts()) + 1;
             boolean locked = attempts >= maxFailedAttempts;
             if (locked) {

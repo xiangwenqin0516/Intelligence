@@ -50,9 +50,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             return;
         }
         if (!header.startsWith(PREFIX)) {
-            log.warn("AUTH_FILTER: bad header format, path={}, headerPrefix={}",
-                request.getRequestURI(),
-                header.length() > 20 ? header.substring(0, 20) + "..." : header);
+            // 不打印 header 内容：格式错误时它很可能就是 token 本身（M17）
+            log.warn("AUTH_FILTER: bad header format, path={}, headerLength={}",
+                request.getRequestURI(), header.length());
             chain.doFilter(request, response);
             return;
         }

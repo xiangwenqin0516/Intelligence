@@ -64,7 +64,8 @@ public class RecurringBillService {
     @Transactional
     public void materialize(Long userId) {
         LocalDate today = LocalDate.now();
-        for (RecurringBill b : repository.findByUserIdOrderByIdAsc(userId)) {
+        // H10: 加行锁读取，避免并发入口（账单列表 + 看板）重复入账
+        for (RecurringBill b : repository.findByUserIdForUpdate(userId)) {
             if (!b.isEnabled() || !b.isAutoCreate() || b.getNextDueDate() == null) continue;
             int guard = 0;
             while (!b.getNextDueDate().isAfter(today) && guard < MAX_CATCH_UP) {

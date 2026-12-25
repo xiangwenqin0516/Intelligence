@@ -42,7 +42,8 @@ services:
       MINIMAX_API_KEY: "${MINIMAX_API_KEY:-}"
       MINIMAX_BASE_URL: "https://api.minimaxi.com/v1"
       MINIMAX_MODEL: "MINIMAX-M3"
-      LLM_ENABLED: "false"
+      # 与 deploy/.env 的 LLM_ENABLED 保持一致（原来硬编码 false，.env 里写 true 也不生效）
+      LLM_ENABLED: "${LLM_ENABLED:-false}"
       # ===== 微信小程序登录（AppID / AppSecret）=====
       # 不配置时 /api/auth/wx-login 返回 WX_NOT_CONFIGURED，只能用账号密码登录
       WX_APP_ID: "${WX_APP_ID:-}"

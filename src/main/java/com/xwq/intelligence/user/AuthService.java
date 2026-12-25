@@ -88,13 +88,14 @@ public class AuthService {
             throw invalidCredentials();
         }
 
-        // 登录成功：重置失败计数
-        if (user.getFailedAttempts() != null && user.getFailedAttempts() > 0) {
-            user.setFailedAttempts(0);
-            user.setLockedUntil(null);
-        }
-        user.setLastLoginAt(Instant.now());
-        user = userRepository.save(user);
+        // 登录成功：定向 SQL 重置失败计数 / 锁定时间 + 刷新 lastLoginAt。
+        // 不能 save(user)：整行 flush 会并发覆盖失败请求经 REQUIRES_NEW 写入的计数（H11）。
+        Instant now = Instant.now();
+        userRepository.markLoginSuccess(user.getId(), now);
+        // 持久化上下文已被 clear，下面的 setter 只影响本次响应
+        user.setFailedAttempts(0);
+        user.setLockedUntil(null);
+        user.setLastLoginAt(now);
 
         return new LoginResult(jwtUtil.generateToken(user), UserDTO.from(user));
     }

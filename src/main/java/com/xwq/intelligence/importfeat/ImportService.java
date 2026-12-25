@@ -32,8 +32,11 @@ public class ImportService {
 
     /**
      * 处理用户粘贴的纯文本，返回候选条目。
+     *
+     * <p>C2: 粘贴内容里经常带明文密码。只有调用方显式传 {@code useLlm=true} 且服务端启用 LLM 时
+     * 才会把文本发往 MiniMax；默认只走本地正则（完全离线）。</p>
      */
-    public ImportUploadResponse processText(Long userId, String text, String source) {
+    public ImportUploadResponse processText(Long userId, String text, String source, boolean useLlm) {
         if (text == null || text.isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "文本内容不能为空");
         }
@@ -43,31 +46,32 @@ public class ImportService {
         }
 
         String src = (source == null || source.isBlank()) ? "pasted-text" : source.trim();
-        List<ImportCandidate> candidates = parseText(text, src);
+        ParsedText parsed = parseText(text, src, useLlm);
 
-        ImportUploadResponse.Stats stats = statsOf(candidates);
-        String method = llmService.isEnabled() ? "llm-or-regex" : "regex";
-        return new ImportUploadResponse(candidates, stats, method);
+        ImportUploadResponse.Stats stats = statsOf(parsed.candidates());
+        return new ImportUploadResponse(parsed.candidates(), stats, parsed.method());
     }
 
     /**
-     * 公共文本解析：优先 LLM，LLM 没产出时走正则。
+     * 公共文本解析：仅当显式开启且 LLM 可用时调用模型，否则走正则；LLM 没产出时也走正则。
      * <p><b>LLM 调用失败（模型报错）不会退化到正则</b>——那种情况直接把模型返回的错误信息
      * 抛给调用方，否则用户只会看到一个和真实原因无关的「没有识别到账号密码」。</p>
      */
-    private List<ImportCandidate> parseText(String text, String source) {
-        // LLM 未启用时返回空列表；模型报错时抛 BusinessException（带原始错误信息）
-        List<ImportCandidate> candidates = llmService.extractCredentials(text, source);
-        String parseMethod = "llm";
-
-        if (candidates.isEmpty()) {
-            candidates = regexParser.parse(text, source);
-            parseMethod = "regex";
+    private ParsedText parseText(String text, String source, boolean useLlm) {
+        if (useLlm && llmService.isEnabled()) {
+            // 模型报错时抛 BusinessException（带原始错误信息）
+            List<ImportCandidate> candidates = llmService.extractCredentials(text, source);
+            if (!candidates.isEmpty()) {
+                log.info("文本解析: source={}, method=llm, 候选项={}", source, candidates.size());
+                return new ParsedText(candidates, "llm");
+            }
         }
-
-        log.info("文本解析: source={}, method={}, 候选项={}", source, parseMethod, candidates.size());
-        return candidates;
+        List<ImportCandidate> candidates = regexParser.parse(text, source);
+        log.info("文本解析: source={}, method=regex, 候选项={}", source, candidates.size());
+        return new ParsedText(candidates, "regex");
     }
+
+    private record ParsedText(List<ImportCandidate> candidates, String method) {}
 
     private ImportUploadResponse.Stats statsOf(List<ImportCandidate> all) {
         int high = 0, low = 0;

@@ -3,6 +3,7 @@ package com.xwq.intelligence.ledger;
 import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.ledger.dto.LedgerAccountRequest;
+import com.xwq.intelligence.ledger.dto.LedgerAccountUpdateRequest;
 import com.xwq.intelligence.ledger.dto.LedgerAccountResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -74,7 +75,7 @@ public class LedgerAccountService {
     }
 
     @Transactional
-    public LedgerAccountResponse update(Long userId, Long id, LedgerAccountRequest req) {
+    public LedgerAccountResponse update(Long userId, Long id, LedgerAccountUpdateRequest req) {
         LedgerAccount a = require(userId, id);
         if (req.name() != null && !req.name().isBlank()) a.setName(req.name().trim());
         if (req.type() != null && !req.type().isBlank()) a.setType(req.type());

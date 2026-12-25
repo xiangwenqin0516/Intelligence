@@ -37,7 +37,7 @@ class CryptoServiceTest {
     @BeforeEach
     void setUp() {
         keyB64 = Base64.getEncoder().encodeToString(KEY_BYTES);
-        cryptoService = new CryptoService(keyB64);
+        cryptoService = new CryptoService(keyB64, new String[]{"prod"});
         cryptoService.register();
     }
 
@@ -86,7 +86,7 @@ class CryptoServiceTest {
 
         byte[] otherKey = new byte[32];
         for (int i = 0; i < 32; i++) otherKey[i] = (byte) (i + 1);
-        CryptoService other = new CryptoService(Base64.getEncoder().encodeToString(otherKey));
+        CryptoService other = new CryptoService(Base64.getEncoder().encodeToString(otherKey), new String[]{"prod"});
         other.register();
 
         assertThrows(IllegalStateException.class, () -> CryptoService.decrypt(encrypted));
@@ -95,28 +95,28 @@ class CryptoServiceTest {
     @Test
     void key_wrong_length_rejected_at_construction() {
         String shortKey = Base64.getEncoder().encodeToString(new byte[16]);
-        assertThrows(IllegalStateException.class, () -> new CryptoService(shortKey));
+        assertThrows(IllegalStateException.class, () -> new CryptoService(shortKey, new String[]{"prod"}));
     }
 
     @Test
     void key_blank_rejected_at_construction() {
-        assertThrows(IllegalStateException.class, () -> new CryptoService(""));
-        assertThrows(IllegalStateException.class, () -> new CryptoService("   "));
+        assertThrows(IllegalStateException.class, () -> new CryptoService("", new String[]{"prod"}));
+        assertThrows(IllegalStateException.class, () -> new CryptoService("   ", new String[]{"prod"}));
     }
 
     @Test
     void key_invalid_base64_rejected() {
         assertThrows(IllegalStateException.class,
-            () -> new CryptoService("not-valid-base64-!@#$"));
+            () -> new CryptoService("not-valid-base64-!@#$", new String[]{"prod"}));
     }
 
     @Test
     void instance_methods_match_static_methods() {
-        // 确保门面方法与实例方法结果一致
+        // 门面方法与实例方法互通：密文带随机 IV，不能直接比较密文字符串，应验证交叉解密
         String plain = "instance-vs-static";
         String viaStatic = CryptoService.encrypt(plain);
         String viaInstance = cryptoService.doEncrypt(plain);
-        assertEquals(viaStatic, viaInstance);
         assertEquals(plain, cryptoService.doDecrypt(viaStatic));
+        assertEquals(plain, CryptoService.decrypt(viaInstance));
     }
 }

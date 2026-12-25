@@ -143,10 +143,14 @@ public class MaintenancePlanService {
     @Transactional(readOnly = true)
     public Integer currentOdometer(Long userId, Long vehicleId) {
         Integer max = null;
+        // M1: 取所有加油/充电记录里的最大里程，而不是"日期最新那条"的里程
+        // （补录一条旧日期的低里程记录，或最新记录没填里程时，前者会把当前里程拉小）
         List<FuelRecord> records = fuelRecordRepository
             .findByUserIdAndVehicleIdOrderByRecordDateDescOdometerKmDesc(userId, vehicleId);
-        if (!records.isEmpty() && records.get(0).getOdometerKm() != null) {
-            max = records.get(0).getOdometerKm().setScale(0, RoundingMode.HALF_UP).intValue();
+        for (FuelRecord r : records) {
+            if (r.getOdometerKm() == null) continue;
+            int km = r.getOdometerKm().setScale(0, RoundingMode.HALF_UP).intValue();
+            if (max == null || km > max) max = km;
         }
         for (Expense e : expenseRepository.findByUserIdAndVehicleIdOrderByOccurredAtDescIdDesc(userId, vehicleId)) {
             if (e.getOdometerKm() != null && (max == null || e.getOdometerKm() > max)) {

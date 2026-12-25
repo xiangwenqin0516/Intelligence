@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.ledger.dto.LedgerCategoryRequest;
+import com.xwq.intelligence.ledger.dto.LedgerCategoryUpdateRequest;
 import com.xwq.intelligence.ledger.dto.LedgerCategoryResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -110,7 +111,7 @@ public class LedgerCategoryService {
     }
 
     @Transactional
-    public LedgerCategoryResponse update(Long userId, String code, LedgerCategoryRequest req) {
+    public LedgerCategoryResponse update(Long userId, String code, LedgerCategoryUpdateRequest req) {
         LedgerCategory c = require(userId, code);
         if (req.name() != null && !req.name().isBlank()) c.setName(req.name().trim());
         if (req.icon() != null) c.setIcon(req.icon());

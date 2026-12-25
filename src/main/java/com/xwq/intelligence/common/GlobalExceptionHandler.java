@@ -9,11 +9,16 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -108,6 +113,50 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
             .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
             .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Method not allowed"));
+    }
+
+    /**
+     * M10: 以下都是客户端错误，不能掉进兜底的 500（否则排查时会把参数错误当成服务端故障）。
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
+        log.warn("Type mismatch: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
+            .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Invalid parameter: " + e.getName()));
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingParam(MissingServletRequestParameterException e) {
+        log.warn("Missing param: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
+            .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Missing parameter: " + e.getParameterName()));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaType(HttpMediaTypeNotSupportedException e) {
+        log.warn("Unsupported media type: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
+            .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Unsupported media type"));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMaxUpload(MaxUploadSizeExceededException e) {
+        log.warn("Upload too large: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.BAD_REQUEST))
+            .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "File too large"));
+    }
+
+    /** 唯一约束冲突等数据完整性错误：多为客户端重复/非法数据，不是服务端故障。 */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleIntegrity(DataIntegrityViolationException e) {
+        log.warn("Data integrity violation: {}", e.getMostSpecificCause().getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .header(BIZ_CODE_HEADER, String.valueOf(ErrorCode.CONFLICT))
+            .body(ApiResponse.error(ErrorCode.CONFLICT, "Data conflict"));
     }
 
     @ExceptionHandler(Exception.class)

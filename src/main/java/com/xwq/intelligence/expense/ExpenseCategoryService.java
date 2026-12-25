@@ -17,6 +17,7 @@ import java.util.List;
 public class ExpenseCategoryService {
 
     private final ExpenseCategoryRepository categoryRepository;
+    private final ExpenseRepository expenseRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public static final String CODE_FUEL = "FUEL";
@@ -79,7 +80,16 @@ public class ExpenseCategoryService {
         if (code == null || code.isBlank() || name == null || name.isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "code 和 name 不能为空");
         }
-        if (categoryRepository.existsByUserIdAndCode(userId, code)) {
+        // H9: 先归一化再查重并落库（此前用原始 code 查重、落库才 toUpperCase，大小写不同会撞唯一索引 500）
+        String normalizedCode = code.trim().toUpperCase(java.util.Locale.ROOT);
+        String trimmedName = name.trim();
+        if (normalizedCode.length() > 50 || trimmedName.length() > 50) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "code 和 name 最长 50 个字符");
+        }
+        if (icon != null && icon.length() > 20) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "icon 最长 20 个字符");
+        }
+        if (categoryRepository.existsByUserIdAndCode(userId, normalizedCode)) {
             throw new BusinessException(ErrorCode.CONFLICT, "类别代码已存在");
         }
         // 校验 metaSchema 是合法 JSON（即使是空对象也 OK）
@@ -92,8 +102,8 @@ public class ExpenseCategoryService {
         }
         ExpenseCategory c = ExpenseCategory.builder()
             .userId(userId)
-            .code(code.toUpperCase())
-            .name(name)
+            .code(normalizedCode)
+            .name(trimmedName)
             .icon(icon)
             .sortOrder(100 + (int) (System.currentTimeMillis() % 1000))  // 自定义放后面
             .isSystem(false)
@@ -107,8 +117,19 @@ public class ExpenseCategoryService {
                                   String metaSchemaJson) {
         ExpenseCategory c = get(userId, code);
         // 系统类别不允许改 code（避免破坏现有数据）
-        if (name != null) c.setName(name);
-        if (icon != null) c.setIcon(icon);
+        if (name != null) {
+            String trimmedName = name.trim();
+            if (trimmedName.isEmpty() || trimmedName.length() > 50) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "name 需为 1-50 个字符");
+            }
+            c.setName(trimmedName);
+        }
+        if (icon != null) {
+            if (icon.length() > 20) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "icon 最长 20 个字符");
+            }
+            c.setIcon(icon);
+        }
         if (metaSchemaJson != null) {
             try {
                 objectMapper.readTree(metaSchemaJson);
@@ -128,6 +149,10 @@ public class ExpenseCategoryService {
         ExpenseCategory c = get(userId, code);
         if (c.isSystem()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "系统预置类别不可删除");
+        }
+        // M5: 类别下还有费用时禁止删除，避免产生无法归属的孤儿费用
+        if (!expenseRepository.findByUserIdAndCategoryCode(userId, c.getCode()).isEmpty()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该类别下已有费用记录，不能删除");
         }
         categoryRepository.delete(c);
     }

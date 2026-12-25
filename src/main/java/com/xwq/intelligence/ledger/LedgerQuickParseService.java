@@ -9,7 +9,6 @@ import com.xwq.intelligence.ledger.dto.LedgerQuickParseResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -59,7 +58,11 @@ public class LedgerQuickParseService {
     private final LedgerCategoryRepository categoryRepository;
     private final LedgerAccountRepository accountRepository;
 
-    @Transactional(readOnly = true)
+    /**
+     * H2: 不放在事务里 —— 解析过程中会调用外部 LLM（可能耗时数十秒），
+     * 放在 {@code @Transactional(readOnly = true)} 里会让数据库连接/事务在整个网络调用期间被占住。
+     * 用到 categoryRepository / accountRepository 时各自走各自的只读事务即可。
+     */
     public LedgerQuickParseResponse parse(Long userId, String text) {
         String raw = text == null ? "" : text.trim();
         if (raw.isEmpty()) {

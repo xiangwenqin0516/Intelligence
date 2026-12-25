@@ -34,7 +34,8 @@ public class ImportController {
     public ApiResponse<ImportUploadResponse> parseText(
             @AuthenticationPrincipal UserPrincipal me,
             @Valid @RequestBody ImportTextRequest request) {
-        return ApiResponse.ok(importService.processText(me.getId(), request.text(), request.source()));
+        return ApiResponse.ok(importService.processText(
+            me.getId(), request.text(), request.source(), Boolean.TRUE.equals(request.useLlm())));
     }
 
     @PostMapping("/commit")

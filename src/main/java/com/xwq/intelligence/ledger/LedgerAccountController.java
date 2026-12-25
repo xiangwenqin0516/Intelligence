@@ -2,6 +2,7 @@ package com.xwq.intelligence.ledger;
 
 import com.xwq.intelligence.common.ApiResponse;
 import com.xwq.intelligence.ledger.dto.LedgerAccountRequest;
+import com.xwq.intelligence.ledger.dto.LedgerAccountUpdateRequest;
 import com.xwq.intelligence.ledger.dto.LedgerAccountResponse;
 import com.xwq.intelligence.ledger.dto.LedgerBalanceDetail;
 import com.xwq.intelligence.security.UserPrincipal;
@@ -73,7 +74,7 @@ public class LedgerAccountController {
     public ApiResponse<LedgerAccountResponse> update(
             @AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id,
-            @RequestBody LedgerAccountRequest request) {
+            @Valid @RequestBody LedgerAccountUpdateRequest request) {
         return ApiResponse.ok(accountService.update(me.getId(), id, request));
     }
 

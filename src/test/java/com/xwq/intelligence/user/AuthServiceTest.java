@@ -4,29 +4,34 @@ import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.security.JwtUtil;
 import com.xwq.intelligence.user.dto.LoginRequest;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * {@link AuthService} 单元测试 — 重点验证失败计数 + 锁定机制。
+ * {@link AuthService} 单元测试 —— 登录失败计数 / 锁定机制。
  *
- * <p>Bug 回归:修复前 {@code recordFailedLogin} 因事务回滚不会持久化,
- * 无论失败多少次都不会锁定。修复后失败计数与锁定时间应正确累加与生效。</p>
+ * <p>失败计数与锁定写入在 {@link LoginAttemptService}（独立 Bean + REQUIRES_NEW 事务），
+ * 对应测试见 {@link LoginAttemptServiceTest}；这里验证 AuthService 正确委托的调用点与
+ * 登录成功 / 锁定态的判定。</p>
  */
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
@@ -34,14 +39,9 @@ class AuthServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private JwtUtil jwtUtil;
+    @Mock private LoginAttemptService loginAttemptService;
 
     @InjectMocks private AuthService authService;
-
-    @BeforeEach
-    void setUp() {
-        ReflectionTestUtils.setField(authService, "maxFailedAttempts", 5);
-        ReflectionTestUtils.setField(authService, "lockDurationMinutes", 15L);
-    }
 
     private User user(String name, String hash, int failedAttempts, Instant lockedUntil, int status) {
         return User.builder()
@@ -56,34 +56,30 @@ class AuthServiceTest {
     }
 
     @Test
-    void login_failure_increments_counter() {
+    void login_failure_records_attempt_via_separate_bean() {
         User u = user("alice", "$hash", 0, null, 1);
         when(userRepository.findByUsername("alice")).thenReturn(Optional.of(u));
         when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        assertThrows(BusinessException.class,
-            () -> authService.login(new LoginRequest("alice", "wrong")));
-        assertEquals(1, u.getFailedAttempts());
-        assertNull(u.getLockedUntil());
-        // 关键回归点:失败计数必须被 save
-        verify(userRepository, atLeastOnce()).save(u);
-    }
-
-    @Test
-    void login_locks_after_max_failures() {
-        User u = user("alice", "$hash", 4, null, 1);  // 第 5 次失败将锁定
-        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(u));
-        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         BusinessException ex = assertThrows(BusinessException.class,
             () -> authService.login(new LoginRequest("alice", "wrong")));
-        assertEquals(ErrorCode.INVALID_CREDENTIALS.getCode(), ex.getCode() == 0 ? 0 : ex.getCode(),
+        assertEquals(ErrorCode.INVALID_CREDENTIALS, ex.getCode());
+        // 关键回归点: 失败计数必须交给独立 Bean（REQUIRES_NEW 才会生效）
+        verify(loginAttemptService).recordFailure(1L);
+        verify(userRepository, never()).markLoginSuccess(any(), any());
+    }
+
+    @Test
+    void login_fifth_failure_still_reports_invalid_credentials_and_delegates_lock() {
+        User u = user("alice", "$hash", 4, null, 1);  // 第 5 次失败将锁定（由 LoginAttemptService 完成）
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(u));
+        when(passwordEncoder.matches(anyString(), anyString())).thenReturn(false);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+            () -> authService.login(new LoginRequest("alice", "wrong")));
+        assertEquals(ErrorCode.INVALID_CREDENTIALS, ex.getCode(),
             "普通失败应报 INVALID_CREDENTIALS");
-        // 达到阈值后 lockedUntil 应被设置
-        assertNotNull(u.getLockedUntil());
-        assertTrue(u.getLockedUntil().isAfter(Instant.now()));
+        verify(loginAttemptService).recordFailure(1L);
     }
 
     @Test
@@ -95,6 +91,7 @@ class AuthServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
             () -> authService.login(new LoginRequest("alice", "any")));
         assertEquals(ErrorCode.ACCOUNT_LOCKED, ex.getCode());
+        verify(loginAttemptService, never()).recordFailure(any());
     }
 
     @Test
@@ -104,13 +101,13 @@ class AuthServiceTest {
         User u = user("alice", "$hash", 5, expiredLock, 1);
         when(userRepository.findByUsername("alice")).thenReturn(Optional.of(u));
         when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtUtil.generateToken(any(User.class))).thenReturn("jwt-token");
 
         authService.login(new LoginRequest("alice", "right"));
         // 过期锁定被清除 + 登录成功重置 failedAttempts
         assertNull(u.getLockedUntil());
         assertEquals(0, u.getFailedAttempts());
+        verify(userRepository).markLoginSuccess(eq(1L), any(Instant.class));
     }
 
     @Test
@@ -119,6 +116,7 @@ class AuthServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
             () -> authService.login(new LoginRequest("ghost", "any")));
         assertEquals(ErrorCode.INVALID_CREDENTIALS, ex.getCode());
+        verify(loginAttemptService, never()).recordFailure(any());
     }
 
     @Test
@@ -126,11 +124,14 @@ class AuthServiceTest {
         User u = user("alice", "$hash", 3, null, 1);
         when(userRepository.findByUsername("alice")).thenReturn(Optional.of(u));
         when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtUtil.generateToken(any(User.class))).thenReturn("jwt-token");
 
-        authService.login(new LoginRequest("alice", "right"));
+        AuthService.LoginResult result = authService.login(new LoginRequest("alice", "right"));
+        assertEquals("jwt-token", result.token());
         assertEquals(0, u.getFailedAttempts());
         assertNotNull(u.getLastLoginAt());
+        verify(userRepository).markLoginSuccess(eq(1L), any(Instant.class));
+        // 成功路径不再整行 save 实体（避免覆盖并发失败计数）
+        verify(userRepository, never()).save(any(User.class));
     }
 }

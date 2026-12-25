@@ -3,6 +3,7 @@ package com.xwq.intelligence.ledger;
 import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.ledger.dto.LedgerBudgetRequest;
+import com.xwq.intelligence.ledger.dto.LedgerBudgetUpdateRequest;
 import com.xwq.intelligence.ledger.dto.LedgerBudgetResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -59,7 +60,7 @@ public class LedgerBudgetService {
     }
 
     @Transactional
-    public LedgerBudgetResponse update(Long userId, Long id, LedgerBudgetRequest req) {
+    public LedgerBudgetResponse update(Long userId, Long id, LedgerBudgetUpdateRequest req) {
         LedgerBudget b = require(userId, id);
         if (req.scope() != null) b.setScope(req.scope());
         if (req.categoryCode() != null) b.setCategoryCode(req.categoryCode());
@@ -141,9 +142,11 @@ public class LedgerBudgetService {
             : remaining;
 
         String status = LedgerConstants.BUDGET_STATUS_OK;
-        if (used.compareTo(amount) >= 0) {
+        // M3: 金额为 0 的预算不应因为 0 >= 0 被判成"超支"
+        if (amount.signum() > 0 && used.compareTo(amount) >= 0) {
             status = LedgerConstants.BUDGET_STATUS_OVER;
-        } else if (usagePercent.compareTo(BigDecimal.valueOf(LedgerConstants.BUDGET_WARNING_PERCENT)) >= 0) {
+        } else if (amount.signum() > 0
+            && usagePercent.compareTo(BigDecimal.valueOf(LedgerConstants.BUDGET_WARNING_PERCENT)) >= 0) {
             status = LedgerConstants.BUDGET_STATUS_WARNING;
         }
 

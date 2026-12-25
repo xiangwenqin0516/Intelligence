@@ -45,7 +45,13 @@ public class UserService {
         "vehicles",
         "expenses",
         "expense_categories",
-        "user_group_members"
+        "user_group_members",
+        // H4: 以下 5 张表同样带 user_id，删用户时必须一并清理（此前遗漏会留下孤儿数据）
+        "todo_items",
+        "recurring_bills",
+        "maintenance_plans",
+        "subscriptions",
+        "doc_cards"
     );
 
     private final UserRepository userRepository;
@@ -93,8 +99,9 @@ public class UserService {
     @Transactional
     public UserDTO update(Long id, Long currentUserId, UpdateUserRequest req) {
         User user = userRepository.findById(id).orElseThrow(notFound());
-        // 修正 #13:ensureNotSelf 只在最外层调用一次,不再在 status 分支重复调用。
-        ensureNotSelf(id, currentUserId, "update");
+        // 修正 #13: 不再整体禁止管理员修改自己的资料（邮箱/显示名等）；
+        // 只拦截会把自己锁在门外的操作：禁用自己、降级最后一个管理员。
+        boolean self = id.equals(currentUserId);
 
         if (req.email() != null) user.setEmail(req.email());
         if (req.displayName() != null) user.setDisplayName(req.displayName());
@@ -109,6 +116,10 @@ public class UserService {
 
         // 禁用自己:禁止
         if (req.status() != null && req.status() == 0) {
+            if (self) {
+                throw new BusinessException(ErrorCode.CANNOT_DELETE_SELF,
+                    "Cannot disable yourself");
+            }
             user.setStatus(0);
         } else if (req.status() != null) {
             user.setStatus(req.status());

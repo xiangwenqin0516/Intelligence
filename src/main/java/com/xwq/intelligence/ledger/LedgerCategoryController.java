@@ -2,6 +2,7 @@ package com.xwq.intelligence.ledger;
 
 import com.xwq.intelligence.common.ApiResponse;
 import com.xwq.intelligence.ledger.dto.LedgerCategoryRequest;
+import com.xwq.intelligence.ledger.dto.LedgerCategoryUpdateRequest;
 import com.xwq.intelligence.ledger.dto.LedgerCategoryResponse;
 import com.xwq.intelligence.security.UserPrincipal;
 import jakarta.validation.Valid;
@@ -54,7 +55,7 @@ public class LedgerCategoryController {
     public ApiResponse<LedgerCategoryResponse> update(
             @AuthenticationPrincipal UserPrincipal me,
             @PathVariable String code,
-            @RequestBody LedgerCategoryRequest request) {
+            @Valid @RequestBody LedgerCategoryUpdateRequest request) {
         return ApiResponse.ok(categoryService.update(me.getId(), code, request));
     }
 

@@ -186,9 +186,7 @@ public class WxAuthService {
         log.info("WX_AUTO_REGISTER: userId={}, username={}, role={}, isFirstUser={}",
                 user.getId(), user.getUsername(), user.getRole(), isFirstUser);
 
-        user.setLastLoginAt(Instant.now());
-        user = userRepository.save(user);
-        return new AuthService.LoginResult(jwtUtil.generateToken(user), UserDTO.from(user));
+        return issueToken(user);
     }
 
     /** openid 前 12 位作为用户名后缀（只保留 [A-Za-z0-9_]） */
@@ -228,6 +226,12 @@ public class WxAuthService {
             auditService.record(null, session.openid(), WxBindLog.ACTION_BIND,
                     WxBindLog.RESULT_FAIL, "user not found", ctx);
             throw invalidCredentials();
+        }
+        // H1: 与密码登录一致，被锁定的账号不得通过「绑定微信」绕过锁定
+        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(Instant.now())) {
+            auditService.record(user.getId(), session.openid(), WxBindLog.ACTION_BIND,
+                    WxBindLog.RESULT_FAIL, "account locked", ctx);
+            throw new BusinessException(ErrorCode.ACCOUNT_LOCKED, "Account is locked, try again later");
         }
         if (!passwordEncoder.matches(password, user.getPasswordHash())) {
             rateLimiter.recordFailure(limiterKey);
@@ -274,9 +278,7 @@ public class WxAuthService {
                 WxBindLog.RESULT_SUCCESS, null, ctx);
         log.info("WX_BIND: userId={}, username={}", user.getId(), user.getUsername());
 
-        user.setLastLoginAt(Instant.now());
-        user = userRepository.save(user);
-        return new AuthService.LoginResult(jwtUtil.generateToken(user), UserDTO.from(user));
+        return issueToken(user);
     }
 
     /**
@@ -337,9 +339,7 @@ public class WxAuthService {
         log.info("WX_REGISTER: userId={}, username={}, role={}, isFirstUser={}",
                 user.getId(), user.getUsername(), user.getRole(), isFirstUser);
 
-        user.setLastLoginAt(Instant.now());
-        user = userRepository.save(user);
-        return new AuthService.LoginResult(jwtUtil.generateToken(user), UserDTO.from(user));
+        return issueToken(user);
     }
 
     // ==================== 已登录态 ====================
@@ -486,9 +486,17 @@ public class WxAuthService {
         if (user.getStatus() == null || user.getStatus() != 1) {
             throw new BusinessException(ErrorCode.ACCOUNT_DISABLED, "Account is disabled");
         }
-        user.setLastLoginAt(Instant.now());
-        User saved = userRepository.save(user);
-        return new AuthService.LoginResult(jwtUtil.generateToken(saved), UserDTO.from(saved));
+        // H1: 微信登录路径同样遵守账号锁定，否则密码登录被锁后可用微信免密绕过
+        Instant now = Instant.now();
+        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
+            throw new BusinessException(ErrorCode.ACCOUNT_LOCKED, "Account is locked, try again later");
+        }
+        // 与密码登录一致：定向 SQL 更新登录信息，不整行 save 覆盖并发失败计数（H11）
+        userRepository.markLoginSuccess(user.getId(), now);
+        user.setFailedAttempts(0);
+        user.setLockedUntil(null);
+        user.setLastLoginAt(now);
+        return new AuthService.LoginResult(jwtUtil.generateToken(user), UserDTO.from(user));
     }
 
     private static BusinessException invalidCredentials() {

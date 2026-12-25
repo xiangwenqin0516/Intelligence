@@ -8,8 +8,10 @@ COPY pom.xml .
 RUN mvn -B -ntp -DskipTests dependency:go-offline
 
 # 再复制源码并打包
+# 用 -Dmaven.test.skip=true（与 deploy-to-nas.ps1 一致）：-DskipTests 只跳过运行、仍会编译测试，
+# 测试源里任何一处编译错误都会打断镜像构建
 COPY src ./src
-RUN mvn -B -ntp -DskipTests package && \
+RUN mvn -B -ntp -Dmaven.test.skip=true package && \
     cp target/*.jar app.jar
 
 # Stage 2: 用最小 JRE 镜像运行
@@ -32,8 +34,9 @@ USER spring:spring
 
 EXPOSE 8080
 
-# 健康检查
+# 健康检查：用 TCP 端口探测
+# 原来打 /api/auth/me 恒返回 401 → wget 退出码非 0 → 容器永远 unhealthy（与 compose 的 bash TCP 探测一致）
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 \
-    CMD wget -qO- http://localhost:8080/api/auth/me || exit 1
+    CMD bash -c '</dev/tcp/127.0.0.1/8080' || exit 1
 
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

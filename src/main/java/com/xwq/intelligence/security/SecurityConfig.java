@@ -71,7 +71,7 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-headers:*}")
     private String allowedHeaders;
 
-    @Value("${app.cors.exposed-headers:Authorization}")
+    @Value("${app.cors.exposed-headers:Authorization,X-Biz-Code}")
     private String exposedHeaders;
 
     @Value("${app.cors.allow-credentials:false}")
@@ -157,7 +157,7 @@ public class SecurityConfig {
         cfg.setAllowedOrigins(new ArrayList<>(merged));
         cfg.setAllowedMethods(splitCsv(allowedMethods, List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")));
         cfg.setAllowedHeaders(splitCsv(allowedHeaders, List.of("*")));
-        cfg.setExposedHeaders(splitCsv(exposedHeaders, List.of("Authorization")));
+        cfg.setExposedHeaders(splitCsv(exposedHeaders, List.of("Authorization", "X-Biz-Code")));
         cfg.setAllowCredentials(allowCredentials);
         cfg.setMaxAge(maxAge);
         UrlBasedCorsConfigurationSource src = new UrlBasedCorsConfigurationSource();

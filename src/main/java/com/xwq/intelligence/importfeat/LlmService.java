@@ -54,6 +54,18 @@ public class LlmService {
     @Value("${spring.ai.openai.chat.options.model:MiniMax-M3}")
     private String openaiModel;
 
+    /** H2: 文本模型调用超时（秒）。此前配置存在但从未生效，模型卡住会一直占用请求线程 */
+    @Value("${app.import.llm.timeout-seconds:30}")
+    private long timeoutSeconds;
+
+    /** 后台守护线程池：给文本模型调用加超时上限（future.get(timeout)） */
+    private static final java.util.concurrent.ExecutorService LLM_CALL_EXECUTOR =
+        java.util.concurrent.Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "llm-call");
+            t.setDaemon(true);
+            return t;
+        });
+
     public LlmService(ChatModel chatModel) {
         this.chatModel = chatModel;
     }
@@ -67,8 +79,8 @@ public class LlmService {
      */
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public void logStatus() {
-        String apiKey = System.getenv("MINIMAX_API_KEY");
-        boolean keyPresent = apiKey != null && !apiKey.isBlank();
+        // M16: 用 Spring 注入后的属性判断（环境变量 / .env 都可以），不再只看 OS 环境变量导致假告警
+        boolean keyPresent = openaiApiKey != null && !openaiApiKey.isBlank();
         if (enabled && keyPresent) {
             log.info("✅ LLM 已启用 (provider=MiniMax OpenAI-compatible)");
         } else if (enabled && !keyPresent) {
@@ -136,7 +148,7 @@ public class LlmService {
             return null;
         }
         try {
-            ChatResponse response = chatModel.call(new Prompt(systemPrompt + "\n\n" + userPrompt));
+            ChatResponse response = callWithTimeout(systemPrompt + "\n\n" + userPrompt);
             String content = readText(response);
 
             // MiniMax 有时用 HTTP 200 + base_resp.status_code 表达失败，这里单独识别
@@ -152,6 +164,31 @@ public class LlmService {
             String detail = extractModelError(e);
             log.warn("LLM 调用失败: {}", detail, e);
             throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：" + detail, e);
+        }
+    }
+
+    /**
+     * 带超时的文本模型调用（H2）。超时抛出 {@link BusinessException}（LLM_CALL_FAILED）。
+     */
+    private ChatResponse callWithTimeout(String fullPrompt) throws Exception {
+        long timeout = timeoutSeconds > 0 ? timeoutSeconds : 30;
+        java.util.concurrent.Future<ChatResponse> future =
+            LLM_CALL_EXECUTOR.submit(() -> chatModel.call(new Prompt(fullPrompt)));
+        try {
+            return future.get(timeout, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            future.cancel(true);
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED,
+                "模型调用失败：请求超时（" + timeout + " 秒）");
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "模型调用失败：请求被中断");
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException re) throw re;
+            if (cause instanceof Exception ce) throw ce;
+            throw new RuntimeException(cause);
         }
     }
 

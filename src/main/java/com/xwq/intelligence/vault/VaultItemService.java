@@ -30,6 +30,11 @@ public class VaultItemService {
     @Transactional(readOnly = true)
     public List<VaultItemDTO> list(Long userId, Long appId, String keyword, boolean reveal) {
         List<VaultItem> items = loadItems(userId, appId, keyword);
+        // H6: 批量明文下发同样属于敏感访问，写审计日志（与单条 reveal 的 VAULT_REVEAL 对齐）
+        if (reveal && !items.isEmpty()) {
+            log.info("VAULT_REVEAL_BULK userId={} count={} appId={} keyword={}",
+                userId, items.size(), appId, keyword == null ? null : keyword.trim());
+        }
         return toDTOs(items, reveal);
     }
 
@@ -39,6 +44,9 @@ public class VaultItemService {
             .orElseThrow(notFound());
         String appName = appRepository.findByIdAndUserId(item.getAppId(), userId)
             .map(VaultApp::getName).orElse("(unknown)");
+        if (reveal) {
+            log.info("VAULT_REVEAL userId={} itemId={}", userId, itemId);
+        }
         return reveal ? VaultItemDTO.revealed(item, appName) : VaultItemDTO.masked(item, appName);
     }
 
@@ -126,7 +134,12 @@ public class VaultItemService {
 
     private List<VaultItem> loadItems(Long userId, Long appId, String keyword) {
         if (keyword != null && !keyword.isBlank()) {
-            return itemRepository.searchByUserAndKeyword(userId, keyword.trim());
+            List<VaultItem> hits = itemRepository.searchByUserAndKeyword(userId, keyword.trim());
+            // H13: appId 与 keyword 同时传时，两个条件都要生效（此前 keyword 分支直接把 appId 丢了）
+            if (appId != null) {
+                return hits.stream().filter(i -> appId.equals(i.getAppId())).toList();
+            }
+            return hits;
         }
         if (appId != null) {
             return itemRepository.findByUserIdAndAppIdOrderByCreatedAtDesc(userId, appId);

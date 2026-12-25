@@ -13,8 +13,13 @@ public record ImportCommitRequest(
     List<Item> items
 ) {
     public record Item(
+        /**
+         * 追踪用 ID。M7: 原来声明为 Long，但服务端下发的 ImportCandidate.tempId 是
+         * "tmp-0" 这种字符串，自己发出去的 ID 回不到自己的请求体。改为 Object：
+         * 字符串（服务端原样回传）与数字（旧版前端自增序号）都能接收。
+         */
         @NotNull
-        Long tempId,        // 对应前端 importCandidate.tempId（任意数字，仅用于追踪）
+        Object tempId,
         String appName,
         String username,
         String password,

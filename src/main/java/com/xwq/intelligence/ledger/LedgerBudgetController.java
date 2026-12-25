@@ -2,6 +2,7 @@ package com.xwq.intelligence.ledger;
 
 import com.xwq.intelligence.common.ApiResponse;
 import com.xwq.intelligence.ledger.dto.LedgerBudgetRequest;
+import com.xwq.intelligence.ledger.dto.LedgerBudgetUpdateRequest;
 import com.xwq.intelligence.ledger.dto.LedgerBudgetResponse;
 import com.xwq.intelligence.security.UserPrincipal;
 import jakarta.validation.Valid;
@@ -69,7 +70,7 @@ public class LedgerBudgetController {
     public ApiResponse<LedgerBudgetResponse> update(
             @AuthenticationPrincipal UserPrincipal me,
             @PathVariable Long id,
-            @RequestBody LedgerBudgetRequest request) {
+            @Valid @RequestBody LedgerBudgetUpdateRequest request) {
         return ApiResponse.ok(budgetService.update(me.getId(), id, request));
     }
 
