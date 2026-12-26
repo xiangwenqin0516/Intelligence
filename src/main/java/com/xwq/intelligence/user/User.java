@@ -86,6 +86,16 @@ public class User {
     @Column(name = "wx_bound_at")
     private Instant wxBoundAt;
 
+    /**
+     * 最近一次修改用户名的时刻。
+     *
+     * <p>业务规则：<b>30 天内只允许修改一次用户名</b>。空表示从未改过（即随时可以改第一次）。
+     * 每次真正改名（用户名与当前值不同）时写入当前时间，用于计算下次可修改时间。
+     * 只改昵称（displayName）不受这个限制，也不写这个字段。</p>
+     */
+    @Column(name = "username_changed_at")
+    private Instant usernameChangedAt;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Role role;

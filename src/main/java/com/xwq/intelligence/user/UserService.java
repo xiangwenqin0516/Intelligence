@@ -5,6 +5,7 @@ import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.user.dto.CreateUserRequest;
 import com.xwq.intelligence.user.dto.UpdateUserRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,6 +13,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
@@ -65,6 +71,14 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 用户名修改冷却天数：默认 30 天，即<b>一个月内只允许修改一次用户名</b>。
+     * <p>可通过配置 {@code app.user.username-change-interval-days} 调整；
+     * 设为 0 表示不限制（仅用于测试）。</p>
+     */
+    @Value("${app.user.username-change-interval-days:30}")
+    private int usernameChangeIntervalDays;
+
     public UserService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
                        JdbcTemplate jdbcTemplate) {
@@ -110,6 +124,10 @@ public class UserService {
         // 只拦截会把自己锁在门外的操作：禁用自己、降级最后一个管理员。
         boolean self = id.equals(currentUserId);
 
+        // 用户名：全局唯一 + 30 天内只允许改一次
+        if (req.username() != null) {
+            applyUsernameChange(user, req.username().trim());
+        }
         if (req.email() != null) user.setEmail(req.email());
         if (req.displayName() != null) user.setDisplayName(req.displayName());
 
@@ -173,6 +191,43 @@ public class UserService {
         // M3: 管理员重置密码同样要让该用户已签发的 token 失效
         user.setTokenVersion(User.nextTokenVersion(user.getTokenVersion()));
         userRepository.save(user);
+    }
+
+    /**
+     * 应用「修改用户名」：全局唯一 + 一个月只允许改一次。
+     *
+     * <ul>
+     *   <li><b>与当前值相同</b>：视为没改，既不查唯一性，也不消耗一次改名机会；</li>
+     *   <li><b>冷却期</b>：上次改名后的 {@code usernameChangeIntervalDays} 天内不允许再改，
+     *       报 {@link ErrorCode#USERNAME_CHANGE_TOO_FREQUENT}，并把下次可改时间带给客户端；</li>
+     *   <li><b>全局唯一</b>：先做前置快速失败（提示更友好），
+     *       并发下的最终一致性交给数据库唯一索引 {@code uk_users_username}。</li>
+     * </ul>
+     */
+    private void applyUsernameChange(User user, String newUsername) {
+        if (newUsername.equals(user.getUsername())) {
+            return;
+        }
+        Instant lastChanged = user.getUsernameChangedAt();
+        if (lastChanged != null && usernameChangeIntervalDays > 0) {
+            Instant nextAllowed = lastChanged.plus(usernameChangeIntervalDays, ChronoUnit.DAYS);
+            if (Instant.now().isBefore(nextAllowed)) {
+                throw new BusinessException(ErrorCode.USERNAME_CHANGE_TOO_FREQUENT,
+                    "用户名 " + usernameChangeIntervalDays + " 天内只能修改一次，下次可修改时间："
+                        + formatLocal(nextAllowed));
+            }
+        }
+        if (userRepository.existsByUsername(newUsername)) {
+            throw new BusinessException(ErrorCode.USER_ALREADY_EXISTS, "用户名已被占用");
+        }
+        user.setUsername(newUsername);
+        user.setUsernameChangedAt(Instant.now());
+    }
+
+    /** 把 Instant 格式成本地时区的「yyyy-MM-dd HH:mm」，用于给用户看的提示文案。 */
+    private static String formatLocal(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
     }
 
     private void ensureNotSelf(Long targetId, Long currentId, String action) {

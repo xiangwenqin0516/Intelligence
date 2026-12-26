@@ -34,6 +34,8 @@ public final class ErrorCode {
     public static final int CANNOT_DELETE_LAST_ADMIN = 1008;
     public static final int CANNOT_DEMOTE_LAST_ADMIN = 1009;
     public static final int CANNOT_DELETE_SELF = 1010;
+    /** 用户名 30 天内只能修改一次，冷却期未到 */
+    public static final int USERNAME_CHANGE_TOO_FREQUENT = 1011;
 
     // 微信登录 / 绑定 1030+
     public static final int WX_NOT_CONFIGURED = 1030;
