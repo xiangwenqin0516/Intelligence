@@ -2,6 +2,7 @@ package com.xwq.intelligence.user;
 
 import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
+import com.xwq.intelligence.user.dto.UpdateProfileRequest;
 import com.xwq.intelligence.user.dto.UpdateUserRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
 import org.junit.jupiter.api.BeforeEach;
@@ -157,6 +158,51 @@ class UserServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
             () -> service.update(TARGET_ID, ADMIN_ID, req("taken", null)));
         assertEquals(ErrorCode.USER_ALREADY_EXISTS, ex.getCode());
+    }
+
+    // ---------- 自助修改（普通用户改自己）----------
+
+    @Test
+    void own_profile_can_change_nickname_and_username() {
+        UserDTO dto = service.updateOwnProfile(TARGET_ID, new UpdateProfileRequest("new_name", "我的昵称"));
+
+        assertEquals("new_name", dto.username());
+        assertEquals("我的昵称", dto.displayName());
+        assertNotNull(target.getUsernameChangedAt());
+    }
+
+    @Test
+    void own_profile_username_obeys_same_cooldown() {
+        target.setUsernameChangedAt(Instant.now().minus(3, ChronoUnit.DAYS));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+            () -> service.updateOwnProfile(TARGET_ID, new UpdateProfileRequest("new_name", null)));
+        assertEquals(ErrorCode.USERNAME_CHANGE_TOO_FREQUENT, ex.getCode());
+    }
+
+    @Test
+    void own_profile_username_must_be_unique() {
+        when(userRepository.existsByUsernameAndIdNot("taken", TARGET_ID)).thenReturn(true);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+            () -> service.updateOwnProfile(TARGET_ID, new UpdateProfileRequest("taken", null)));
+        assertEquals(ErrorCode.USER_ALREADY_EXISTS, ex.getCode());
+    }
+
+    @Test
+    void own_profile_nickname_can_change_repeatedly() {
+        service.updateOwnProfile(TARGET_ID, new UpdateProfileRequest(null, "昵称一"));
+        service.updateOwnProfile(TARGET_ID, new UpdateProfileRequest(null, "昵称二"));
+
+        assertEquals("昵称二", target.getDisplayName());
+        // 只改昵称不消耗改名机会
+        assertNull(target.getUsernameChangedAt());
+    }
+
+    @Test
+    void own_profile_empty_nickname_falls_back_to_username() {
+        service.updateOwnProfile(TARGET_ID, new UpdateProfileRequest(null, "   "));
+        assertEquals("old_name", target.getDisplayName());
     }
 
     private UpdateUserRequest req(String username, String displayName) {

@@ -6,6 +6,7 @@ import com.xwq.intelligence.security.UserPrincipal;
 import com.xwq.intelligence.user.dto.ChangePasswordRequest;
 import com.xwq.intelligence.user.dto.LoginRequest;
 import com.xwq.intelligence.user.dto.RegisterRequest;
+import com.xwq.intelligence.user.dto.UpdateProfileRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
 import com.xwq.intelligence.user.dto.WxBindRequest;
 import com.xwq.intelligence.user.dto.WxLoginRequest;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -28,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/auth/wx-bind      把微信绑定到已有账号（验用户名密码）</li>
  *   <li>POST /api/auth/wx-register  用微信注册新账号并绑定</li>
  *   <li>GET  /api/auth/me           当前用户信息</li>
+ *   <li>PUT  /api/auth/profile      修改自己的昵称与用户名</li>
  *   <li>POST /api/auth/change-password  修改自己密码</li>
  * </ul>
  */
@@ -40,10 +43,12 @@ public class AuthController {
 
     private final AuthService authService;
     private final WxAuthService wxAuthService;
+    private final UserService userService;
 
-    public AuthController(AuthService authService, WxAuthService wxAuthService) {
+    public AuthController(AuthService authService, WxAuthService wxAuthService, UserService userService) {
         this.authService = authService;
         this.wxAuthService = wxAuthService;
+        this.userService = userService;
     }
 
     @PostMapping("/register")
@@ -59,6 +64,25 @@ public class AuthController {
     @GetMapping("/me")
     public ApiResponse<UserDTO> me(@AuthenticationPrincipal UserPrincipal principal) {
         return ApiResponse.ok(authService.me(principal.getId()));
+    }
+
+    /**
+     * 修改自己的昵称与用户名。
+     *
+     * <p>规则与管理员在「用户管理」里改别人时完全一致：</p>
+     * <ul>
+     *   <li>用户名<b>全局唯一</b>：撞名返回 {@code 1002 用户名已被占用}；</li>
+     *   <li>用户名<b>30 天内只允许改一次</b>：冷却期内返回 {@code 1011}，
+     *       并在 message 里给出下次可修改时间；</li>
+     *   <li>昵称（displayName）不限次数。</li>
+     * </ul>
+     *
+     * <p>角色与启用状态不在入参里——普通用户改不了自己的权限。</p>
+     */
+    @PutMapping("/profile")
+    public ApiResponse<UserDTO> updateProfile(@AuthenticationPrincipal UserPrincipal principal,
+                                               @Valid @RequestBody UpdateProfileRequest req) {
+        return ApiResponse.ok(userService.updateOwnProfile(principal.getId(), req));
     }
 
     /**

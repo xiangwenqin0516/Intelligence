@@ -3,6 +3,7 @@ package com.xwq.intelligence.user;
 import com.xwq.intelligence.common.BusinessException;
 import com.xwq.intelligence.common.ErrorCode;
 import com.xwq.intelligence.user.dto.CreateUserRequest;
+import com.xwq.intelligence.user.dto.UpdateProfileRequest;
 import com.xwq.intelligence.user.dto.UpdateUserRequest;
 import com.xwq.intelligence.user.dto.UserDTO;
 import org.springframework.beans.factory.annotation.Value;
@@ -150,6 +151,25 @@ public class UserService {
             user.setStatus(req.status());
         }
 
+        return UserDTO.from(userRepository.save(user));
+    }
+
+    /**
+     * 用户修改<b>自己</b>的昵称与用户名。
+     *
+     * <p>规则与管理员改别人时一致：用户名全局唯一 + 30 天内只允许改一次；昵称不限次数。
+     * 但普通用户改不了自己的角色与启用状态——那两个字段不在本方法的入参里。</p>
+     */
+    @Transactional
+    public UserDTO updateOwnProfile(Long userId, UpdateProfileRequest req) {
+        User user = userRepository.findById(userId).orElseThrow(notFound());
+        if (req.username() != null) {
+            applyUsernameChange(user, req.username().trim());
+        }
+        if (req.displayName() != null) {
+            String nickname = req.displayName().trim();
+            user.setDisplayName(nickname.isEmpty() ? user.getUsername() : nickname);
+        }
         return UserDTO.from(userRepository.save(user));
     }
 
