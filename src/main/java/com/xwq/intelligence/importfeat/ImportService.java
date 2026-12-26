@@ -6,6 +6,7 @@ import com.xwq.intelligence.importfeat.dto.ImportCandidate;
 import com.xwq.intelligence.importfeat.dto.ImportCommitRequest;
 import com.xwq.intelligence.importfeat.dto.ImportCommitResponse;
 import com.xwq.intelligence.importfeat.dto.ImportUploadResponse;
+import com.xwq.intelligence.vault.VaultKeyContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -89,8 +90,10 @@ public class ImportService {
      * （每条一个独立事务）。原先整体一个事务时，某条失败会经代理把外层事务标记成
      * rollback-only，外层 catch 住也会在提交时抛 UnexpectedRollbackException，
      * 导致整批 500 回滚，与返回的 imported/skipped 统计自相矛盾。</p>
+     *
+     * @param keyCtx 保管箱密钥上下文：决定写入时用服务端主密钥还是用户自定义密钥
      */
-    public ImportCommitResponse commit(Long userId, ImportCommitRequest request) {
+    public ImportCommitResponse commit(Long userId, ImportCommitRequest request, VaultKeyContext keyCtx) {
         int imported = 0;
         int skipped = 0;
         List<String> newApps = new ArrayList<>();
@@ -108,7 +111,7 @@ public class ImportService {
                 ? "未识别" : item.appName().trim();
 
             try {
-                ImportItemWriter.Result result = itemWriter.createItem(userId, appName, item);
+                ImportItemWriter.Result result = itemWriter.createItem(userId, appName, item, keyCtx);
                 if (result.newApp()) {
                     newApps.add(appName);
                 }

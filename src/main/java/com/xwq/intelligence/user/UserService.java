@@ -56,7 +56,9 @@ public class UserService {
         "habits",
         "habit_checkins",
         "reminder_push_log",
-        "reminder_subscriptions"
+        "reminder_subscriptions",
+        // 保管箱自定义密钥配置：同样带 user_id，删用户时必须一并清理
+        "vault_user_keys"
     );
 
     private final UserRepository userRepository;

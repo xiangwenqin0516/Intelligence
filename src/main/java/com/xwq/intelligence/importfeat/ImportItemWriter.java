@@ -4,6 +4,7 @@ import com.xwq.intelligence.importfeat.dto.ImportCommitRequest;
 import com.xwq.intelligence.vault.VaultApp;
 import com.xwq.intelligence.vault.VaultAppRepository;
 import com.xwq.intelligence.vault.VaultItemService;
+import com.xwq.intelligence.vault.VaultKeyContext;
 import com.xwq.intelligence.vault.dto.VaultItemRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -36,10 +37,11 @@ public class ImportItemWriter {
     /**
      * 在一个独立事务里完成「找到或新建应用 + 写入条目」。
      *
+     * @param keyCtx 本次请求的保管箱密钥上下文：写入时要决定用服务端主密钥还是用户密钥
      * @return 写入结果（应用 id、是否本次新建的应用）
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Result createItem(Long userId, String appName, ImportCommitRequest.Item item) {
+    public Result createItem(Long userId, String appName, ImportCommitRequest.Item item, VaultKeyContext keyCtx) {
         VaultApp app = appRepository.findByUserIdAndName(userId, appName).orElse(null);
         boolean newApp = false;
         if (app == null) {
@@ -56,8 +58,9 @@ public class ImportItemWriter {
             item.password() == null ? "" : item.password(),
             item.url(),
             item.notes(),
+            null,
             null
-        ));
+        ), keyCtx);
         return new Result(app.getId(), newApp);
     }
 

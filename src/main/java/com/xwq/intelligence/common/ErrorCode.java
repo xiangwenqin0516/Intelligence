@@ -52,6 +52,12 @@ public final class ErrorCode {
     // 保管箱 1100+
     public static final int VAULT_NOT_FOUND = 1101;
     public static final int VAULT_ACCESS_DENIED = 1102;
+    /** 已启用自定义密钥，但本次请求没带密钥 */
+    public static final int VAULT_KEY_REQUIRED = 1103;
+    /** 本次请求带来的保管箱密钥不正确 */
+    public static final int VAULT_KEY_INVALID = 1104;
+    /** 解密失败：密钥不对或密文已损坏 */
+    public static final int VAULT_DECRYPT_FAILED = 1105;
 
     // 粘贴导入 / LLM 1200+
     /** 模型调用失败（鉴权失败、额度不足、超时等），message 里带模型返回的原始错误信息 */

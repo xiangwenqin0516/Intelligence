@@ -6,12 +6,16 @@ import com.xwq.intelligence.importfeat.dto.ImportCommitResponse;
 import com.xwq.intelligence.importfeat.dto.ImportTextRequest;
 import com.xwq.intelligence.importfeat.dto.ImportUploadResponse;
 import com.xwq.intelligence.security.UserPrincipal;
+import com.xwq.intelligence.vault.VaultKeyCodec;
+import com.xwq.intelligence.vault.VaultKeyContext;
+import com.xwq.intelligence.vault.VaultKeyService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -28,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ImportController {
 
     private final ImportService importService;
+    private final VaultKeyService keyService;
 
     @PostMapping("/text")
     @PreAuthorize("hasAuthority('VAULT_ITEM_CRUD_OWN')")
@@ -42,7 +47,9 @@ public class ImportController {
     @PreAuthorize("hasAuthority('VAULT_ITEM_CRUD_OWN')")
     public ApiResponse<ImportCommitResponse> commit(
             @AuthenticationPrincipal UserPrincipal me,
-            @Valid @RequestBody ImportCommitRequest request) {
-        return ApiResponse.ok(importService.commit(me.getId(), request));
+            @Valid @RequestBody ImportCommitRequest request,
+            @RequestHeader(value = VaultKeyCodec.HEADER, required = false) String vaultKey) {
+        VaultKeyContext ctx = keyService.contextFromHeader(me.getId(), vaultKey);
+        return ApiResponse.ok(importService.commit(me.getId(), request, ctx));
     }
 }
