@@ -30,7 +30,7 @@
 | ORM | Spring Data JPA + Hibernate 6 | 已就位 |
 | 数据库 | MySQL 8（Docker on NAS） | 已部署 |
 | 密码哈希 | BCrypt（Spring Security 内置） | 用户密码 |
-| 字段加密 | AES-256-GCM + JPA `AttributeConverter` | 保管箱密码 |
+| 字段加密 | AES-256-GCM（保管箱走服务层显式加解密；证件卡包仍用 JPA `AttributeConverter`） | 保管箱密码与用户名 |
 | 校验 | `spring-boot-starter-validation` | 需新增 |
 | 工具 | Lombok | 已就位 |
 | 前端框架 | React 18 + TypeScript + Vite | 主流、快 |
@@ -108,15 +108,32 @@ vault_apps                         vault_items
 │ id (PK)                │        │ id (PK)                  │
 │ user_id (FK → users)   │──┐     │ app_id (FK → vault_apps) │
 │ name                   │  │     │ user_id (FK → users)     │ 冗余，便于过滤
-│ description            │  │     │ username                 │ 明文
-│ icon (emoji)           │  │     │ password_encrypted       │ AES-256-GCM
-│ created_at, updated_at │  │     │ url                      │
-└────────────────────────┘  │     │ notes (TEXT)             │
-        ▲                   │     │ created_at, updated_at   │
-        │ 1:N               └────►└──────────────────────────┘
+│ description            │  │     │ username                 │ 明文（可空）
+│ icon (emoji)           │  │     │ username_cipher          │ AES-256-GCM（用户名加密时非空）
+│ created_at, updated_at │  │     │ username_encrypted       │ bit(1) 是否加密用户名
+└────────────────────────┘  │     │ password_encrypted       │ AES-256-GCM
+        ▲                   │     │ key_type                 │ MASTER / USER
+        │ 1:N               │     │ url                      │
+        │                   │     │ notes (TEXT)             │
+        │                   │     │ created_at, updated_at   │
+        │                   └────►└──────────────────────────┘
         │                         INDEX (user_id)
         └───────────────────────── INDEX (app_id, user_id)
+
+vault_user_keys
+┌────────────────────────┐
+│ id (PK)                │
+│ user_id (FK → users)   │ UNIQUE(user_id)
+│ salt                   │ PBKDF2 盐（Base64）
+│ iterations             │ PBKDF2 迭代次数
+│ key_check              │ 用派生密钥加密的固定常量
+│ created_at, updated_at │
+└────────────────────────┘
 ```
+
+> `vault_user_keys` **不保存密钥本身**，只保存盐、迭代次数与校验密文。
+> 密钥由用户自己保管在客户端，每次保管箱请求通过 `X-Vault-Key` 头带上。
+
 
 ### 4.2 表说明
 
@@ -127,6 +144,7 @@ vault_apps                         vault_items
 | `user_group_members` | 用户-组关联表 |
 | `vault_apps` | 密码保管箱中的"应用"（微信、GitHub…），每个用户独立 |
 | `vault_items` | 具体的一条账号密码记录，按 `app_id` 归类，按 `user_id` 隔离 |
+| `vault_user_keys` | 用户自定义保管箱密钥的配置（只存盐 + 迭代次数 + 校验密文，**不存密钥**） |
 
 ### 4.3 字段约束
 
@@ -188,6 +206,19 @@ vault_apps                         vault_items
 | POST | `/api/vault/items` | 新建条目 |
 | PUT | `/api/vault/items/{id}` | 修改 |
 | DELETE | `/api/vault/items/{id}` | 删除 |
+| GET | `/api/vault/key` | 自定义密钥状态（`enabled` / `keyValid` / 时间戳） |
+| POST | `/api/vault/key` | 启用或更换自定义密钥（`key`、更换时需 `currentKey`、`encryptUsernames`） |
+| DELETE | `/api/vault/key` | 停用自定义密钥（`currentKey` 可放请求体或 `X-Vault-Key` 头） |
+
+> **自定义密钥**：用户可以给自己的保管箱设一把只有自己知道的密钥。密钥**只存在用户设备上**，
+> 服务端只保存 PBKDF2 盐 + 迭代次数 + 校验密文，整库被拖走也解不开任何条目。
+> 客户端每次保管箱请求通过 `X-Vault-Key` 头带上密钥（Base64 编码的 UTF-8 字节）。
+> 条目级开关 `encryptUsername` 决定**用户名**是否也加密入库（加密时 `username` 列为 NULL）。
+>
+> 三种取密钥的情况要分清：
+> - **没带密钥**：条目照常列出，用户名留空并标记 `locked=true`，引导用户去输入密钥；
+> - **带错了**：直接返回 `1104 VAULT_KEY_INVALID`，避免整页静默变成「全是 🔒」；
+> - **没带就要求写入**：返回 `1103 VAULT_KEY_REQUIRED`，不会写出解不开的密文。
 
 > **关键**：列表里 `password` 字段默认是 `******` 脱敏字符串。两种解密方式：
 > - **单条**：点条目的 👁 按钮 → `GET /api/vault/items/{id}/reveal`
@@ -247,7 +278,14 @@ vault_apps                         vault_items
 | --- | --- | --- |
 | 用户登录密码 | BCrypt（强度 10） | `users.password_hash` |
 | 保管箱条目密码 | AES-256-GCM | `vault_items.password_encrypted`（密文+IV+tag Base64） |
+| 保管箱条目用户名（可选） | AES-256-GCM | `vault_items.username_cipher` |
+| 用户自定义保管箱密钥 | PBKDF2-HMAC-SHA256（默认 210000 次迭代） | 派生结果只驻留进程内存；库里只有盐 + 迭代次数 + 校验密文 |
 | JWT | HS256 | 无存储（无状态） |
+
+**条目用哪把密钥加密**：由条目自己的 `vault_items.key_type` 决定（`MASTER` = 服务端主密钥，
+`USER` = 用户自定义密钥），不是按「当前用户是否启用了自定义密钥」去猜——
+这样即使重加密中途失败，存量数据也仍能解开。切换密钥时会把条目里**所有**密文整体迁移，
+不允许出现「密码用旧钥、用户名用新钥」的混合状态。
 
 **AES 主密钥**：
 - 32 字节（256 bit），从环境变量 `VAULT_MASTER_KEY` 读取
