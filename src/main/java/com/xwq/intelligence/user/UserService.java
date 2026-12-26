@@ -210,7 +210,9 @@ public class UserService {
         }
         // 先查唯一性：用户名被占用是硬约束，等冷却期过去也不会变，
         // 先报「已被占用」比先报「冷却中」更省事（后者得改两次才知道最终结果）。
-        if (userRepository.existsByUsername(newUsername)) {
+        // 注意排除自己那一行：MySQL 的用户名比较大小写不敏感，
+        // 不排除的话「只改大小写」会被误判成重名。
+        if (userRepository.existsByUsernameAndIdNot(newUsername, user.getId())) {
             throw new BusinessException(ErrorCode.USER_ALREADY_EXISTS, "用户名已被占用");
         }
         Instant lastChanged = user.getUsernameChangedAt();

@@ -18,6 +18,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByUsername(String username);
 
+    /**
+     * 判断用户名是否被<b>其他</b>用户占用。
+     *
+     * <p>MySQL 的 {@code utf8mb4_unicode_ci} 排序规则是<b>大小写不敏感</b>的，
+     * 所以 {@code existsByUsername("alice")} 会命中当前用户自己的 "Alice" 那一行，
+     * 导致「只改大小写」被误判成重名。改名时必须排除自己这一行。</p>
+     */
+    boolean existsByUsernameAndIdNot(String username, Long id);
+
     /** 按微信 openid 查找已绑定微信的账号 */
     Optional<User> findByWxOpenid(String wxOpenid);
 

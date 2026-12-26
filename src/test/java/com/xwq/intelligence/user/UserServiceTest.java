@@ -67,7 +67,7 @@ class UserServiceTest {
             .build();
         lenient().when(userRepository.findById(TARGET_ID)).thenReturn(Optional.of(target));
         lenient().when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        lenient().when(userRepository.existsByUsername(any())).thenReturn(false);
+        lenient().when(userRepository.existsByUsernameAndIdNot(any(), any())).thenReturn(false);
     }
 
     @Test
@@ -90,12 +90,24 @@ class UserServiceTest {
 
     @Test
     void update_username_to_duplicated_value_is_rejected() {
-        when(userRepository.existsByUsername("taken")).thenReturn(true);
+        when(userRepository.existsByUsernameAndIdNot("taken", TARGET_ID)).thenReturn(true);
 
         BusinessException ex = assertThrows(BusinessException.class,
             () -> service.update(TARGET_ID, ADMIN_ID, req("taken", null)));
         assertEquals(ErrorCode.USER_ALREADY_EXISTS, ex.getCode());
         assertEquals("old_name", target.getUsername());
+    }
+
+    @Test
+    void update_username_case_only_change_is_allowed() {
+        // MySQL 用户名比较大小写不敏感：只改大小写时，唯一性校验必须排除自己那一行，
+        // 否则会被误判成「用户名已被占用」。
+        target.setUsername("Old_Name");
+
+        UserDTO dto = service.update(TARGET_ID, ADMIN_ID, req("old_name", null));
+
+        assertEquals("old_name", dto.username());
+        assertNotNull(target.getUsernameChangedAt());
     }
 
     @Test
@@ -140,7 +152,7 @@ class UserServiceTest {
     void update_username_to_duplicated_value_is_rejected_even_during_cooldown() {
         // 冷却期内 + 用户名又被占用：优先报「已被占用」——这个是硬约束，等冷却过去也不会变
         target.setUsernameChangedAt(Instant.now().minus(5, ChronoUnit.DAYS));
-        when(userRepository.existsByUsername("taken")).thenReturn(true);
+        when(userRepository.existsByUsernameAndIdNot("taken", TARGET_ID)).thenReturn(true);
 
         BusinessException ex = assertThrows(BusinessException.class,
             () -> service.update(TARGET_ID, ADMIN_ID, req("taken", null)));
