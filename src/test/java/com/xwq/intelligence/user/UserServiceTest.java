@@ -136,6 +136,17 @@ class UserServiceTest {
         assertNull(target.getUsernameChangedAt());
     }
 
+    @Test
+    void update_username_to_duplicated_value_is_rejected_even_during_cooldown() {
+        // 冷却期内 + 用户名又被占用：优先报「已被占用」——这个是硬约束，等冷却过去也不会变
+        target.setUsernameChangedAt(Instant.now().minus(5, ChronoUnit.DAYS));
+        when(userRepository.existsByUsername("taken")).thenReturn(true);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+            () -> service.update(TARGET_ID, ADMIN_ID, req("taken", null)));
+        assertEquals(ErrorCode.USER_ALREADY_EXISTS, ex.getCode());
+    }
+
     private UpdateUserRequest req(String username, String displayName) {
         return new UpdateUserRequest(username, null, displayName, null, null);
     }

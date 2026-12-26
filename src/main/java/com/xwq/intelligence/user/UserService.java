@@ -208,6 +208,11 @@ public class UserService {
         if (newUsername.equals(user.getUsername())) {
             return;
         }
+        // 先查唯一性：用户名被占用是硬约束，等冷却期过去也不会变，
+        // 先报「已被占用」比先报「冷却中」更省事（后者得改两次才知道最终结果）。
+        if (userRepository.existsByUsername(newUsername)) {
+            throw new BusinessException(ErrorCode.USER_ALREADY_EXISTS, "用户名已被占用");
+        }
         Instant lastChanged = user.getUsernameChangedAt();
         if (lastChanged != null && usernameChangeIntervalDays > 0) {
             Instant nextAllowed = lastChanged.plus(usernameChangeIntervalDays, ChronoUnit.DAYS);
@@ -216,9 +221,6 @@ public class UserService {
                     "用户名 " + usernameChangeIntervalDays + " 天内只能修改一次，下次可修改时间："
                         + formatLocal(nextAllowed));
             }
-        }
-        if (userRepository.existsByUsername(newUsername)) {
-            throw new BusinessException(ErrorCode.USER_ALREADY_EXISTS, "用户名已被占用");
         }
         user.setUsername(newUsername);
         user.setUsernameChangedAt(Instant.now());
