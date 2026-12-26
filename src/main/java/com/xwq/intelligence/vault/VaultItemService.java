@@ -52,6 +52,7 @@ public class VaultItemService {
     @Transactional(readOnly = true)
     public List<VaultItemDTO> list(Long userId, Long appId, String keyword, boolean reveal,
                                    VaultKeyContext keyCtx) {
+        rejectWrongKey(keyCtx);
         List<VaultItem> items = loadItems(userId, appId);
         // H6: 批量明文下发同样属于敏感访问，写审计日志（与单条 reveal 的 VAULT_REVEAL 对齐）
         if (reveal && !items.isEmpty()) {
@@ -66,6 +67,7 @@ public class VaultItemService {
 
     @Transactional(readOnly = true)
     public VaultItemDTO getById(Long userId, Long itemId, boolean reveal, VaultKeyContext keyCtx) {
+        rejectWrongKey(keyCtx);
         VaultItem item = itemRepository.findByIdAndUserId(itemId, userId)
             .orElseThrow(notFound());
         String appName = appRepository.findByIdAndUserId(item.getAppId(), userId)
@@ -79,6 +81,7 @@ public class VaultItemService {
     /** 单独获取明文密码（写入操作日志） */
     @Transactional(readOnly = true)
     public String revealPassword(Long userId, Long itemId, VaultKeyContext keyCtx) {
+        rejectWrongKey(keyCtx);
         VaultItem item = itemRepository.findByIdAndUserId(itemId, userId)
             .orElseThrow(notFound());
         log.info("VAULT_REVEAL userId={} itemId={}", userId, itemId);
@@ -91,6 +94,7 @@ public class VaultItemService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> totpCode(Long userId, Long itemId, VaultKeyContext keyCtx) {
+        rejectWrongKey(keyCtx);
         VaultItem item = itemRepository.findByIdAndUserId(itemId, userId)
             .orElseThrow(notFound());
         String secret = decryptOf(item, item.getTotpSecretCipher(), keyCtx);
@@ -277,6 +281,23 @@ public class VaultItemService {
     }
 
     // ==================== 内部方法 ====================
+
+    /**
+     * 请求带了保管箱密钥但<b>密钥是错的</b> → 直接报错。
+     *
+     * <p>两种失败要分开对待：</p>
+     * <ul>
+     *   <li><b>没带密钥</b>：降级处理——条目照常列出，用户名留空并标记 {@code locked}，
+     *       引导用户去「保管箱密钥」页解锁。这样用户即使忘了密钥也能看到条目清单。</li>
+     *   <li><b>带了但不对</b>：必须报错 {@code VAULT_KEY_INVALID(1104)}——否则整份列表
+     *       静默变成「全是 🔒」，用户根本看不出是自己密钥打错了，只会以为数据丢了。</li>
+     * </ul>
+     */
+    private void rejectWrongKey(VaultKeyContext keyCtx) {
+        if (keyCtx.isKeyRejected()) {
+            throw new BusinessException(ErrorCode.VAULT_KEY_INVALID, "保管箱密钥不正确");
+        }
+    }
 
     /**
      * 写入时使用的密钥。

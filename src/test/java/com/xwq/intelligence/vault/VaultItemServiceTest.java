@@ -246,6 +246,32 @@ class VaultItemServiceTest {
         assertNotNull(saved.getUsernameCipher());
     }
 
+    @Test
+    void wrong_key_is_rejected_instead_of_silently_returning_locked_entries() {
+        service.create(USER_ID, request("alice", "p@ss", true), masterCtx);
+        items.get(0).setKeyType(VaultItem.KEY_TYPE_USER);
+
+        // 带了密钥但打错了：必须明确报错，否则整份列表静默变成「全是 🔒」，
+        // 用户看不出是自己密钥错了，只会以为数据丢了。
+        BusinessException ex = assertThrows(BusinessException.class,
+            () -> service.list(USER_ID, null, null, false, VaultKeyContext.customModeRejected()));
+        assertEquals(ErrorCode.VAULT_KEY_INVALID, ex.getCode());
+    }
+
+    @Test
+    void wrong_key_is_rejected_on_get_reveal_and_totp() {
+        service.create(USER_ID, request("alice", "p@ss", true), masterCtx);
+        items.get(0).setKeyType(VaultItem.KEY_TYPE_USER);
+        Long id = items.get(0).getId();
+
+        assertEquals(ErrorCode.VAULT_KEY_INVALID, assertThrows(BusinessException.class,
+            () -> service.getById(USER_ID, id, false, VaultKeyContext.customModeRejected())).getCode());
+        assertEquals(ErrorCode.VAULT_KEY_INVALID, assertThrows(BusinessException.class,
+            () -> service.revealPassword(USER_ID, id, VaultKeyContext.customModeRejected())).getCode());
+        assertEquals(ErrorCode.VAULT_KEY_INVALID, assertThrows(BusinessException.class,
+            () -> service.totpCode(USER_ID, id, VaultKeyContext.customModeRejected())).getCode());
+    }
+
     private VaultItemRequest request(String username, String password, Boolean encryptUsername) {
         return new VaultItemRequest(APP_ID, username, password, null, null, null, encryptUsername);
     }
